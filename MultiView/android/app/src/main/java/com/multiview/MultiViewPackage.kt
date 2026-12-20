@@ -16,6 +16,7 @@ class MultiViewPackage : ReactPackage {
       HandoffQrModule(reactContext),
       WebDataModule(reactContext),
       SystemUiModule(reactContext),
+      SecureBoxModule(reactContext),
     )
 
   override fun createViewManagers(reactContext: ReactApplicationContext): MutableList<ViewManager<*, *>> =

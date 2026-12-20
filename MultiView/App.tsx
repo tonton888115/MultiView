@@ -63,6 +63,7 @@ import {parseStreamURL} from './src/streamURL';
 import {appSafeAreaEdges} from './src/layout';
 import {orderedPlatforms, platformIds, platformInfo} from './src/platforms';
 import {defaultDanmakuSpeed} from './src/danmakuEngine';
+import {readSecureAuthItem, writeSecureAuthItem} from './src/secureAuthStorage';
 import {useAutoHidingChrome} from './src/useAutoHidingChrome';
 import {TabButton} from './src/components/TabButton';
 import {VolumeOverlay} from './src/components/VolumeOverlay';
@@ -220,7 +221,7 @@ export default function App() {
       .then(async () => {
         let current = authRef.current;
         if (authStorageReadFailedRef.current) {
-          const recovered = await readStoredAuthWithRetry(() => AsyncStorage.getItem(AUTH_STORAGE_KEY));
+          const recovered = await readStoredAuthWithRetry(() => readSecureAuthItem(AUTH_STORAGE_KEY));
           if (!recovered.ok) {
             throw new Error('保存済みの認証情報を再読み込みできないため、上書きを中止しました。もう一度お試しください。');
           }
@@ -245,7 +246,7 @@ export default function App() {
         // UI だけログイン/更新済みになって再起動で巻き戻る不整合(refresh token
         // ローテーション後のセッション喪失)を防ぐ。
         const serialized = JSON.stringify(merged);
-        await writeStoredAuthWithRetry(() => AsyncStorage.setItem(AUTH_STORAGE_KEY, serialized));
+        await writeStoredAuthWithRetry(() => writeSecureAuthItem(AUTH_STORAGE_KEY, serialized));
         authRef.current = merged;
         setAuth(merged);
         return merged;
@@ -288,7 +289,7 @@ export default function App() {
       readCurrentOrLegacy(STREAMS_KEY, LEGACY_STREAMS_KEY),
       readCurrentOrLegacy(SETTINGS_KEY, LEGACY_SETTINGS_KEY),
       readItem(VOLUMES_KEY),
-      readStoredAuthWithRetry(() => AsyncStorage.getItem(AUTH_STORAGE_KEY)),
+      readStoredAuthWithRetry(() => readSecureAuthItem(AUTH_STORAGE_KEY)),
       readItem(PENDING_OAUTH_STORAGE_KEY),
       readItem(PENDING_DEVICE_OAUTH_STORAGE_KEY),
     ])

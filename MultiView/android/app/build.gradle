@@ -76,6 +76,16 @@ def enableProguardInReleaseBuilds = false
  * give correct results when using with locales other than en-US. Note that
  * this variant is about 6MiB larger per architecture than default.
  */
+def multiviewSigningValue(String name) {
+    def value = project.findProperty(name) ?: System.getenv(name)
+    return value ? value.toString() : null
+}
+
+def multiviewReleaseSigningConfigured() {
+    return ['MULTIVIEW_UPLOAD_STORE_FILE', 'MULTIVIEW_UPLOAD_STORE_PASSWORD', 'MULTIVIEW_UPLOAD_KEY_ALIAS', 'MULTIVIEW_UPLOAD_KEY_PASSWORD']
+        .every { multiviewSigningValue(it) != null }
+}
+
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
 android {
@@ -98,6 +108,18 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // リリース用の自分の鍵。debug.keystore は React Native の雛形の公開鍵で、誰でも同じ署名の
+        // APK を作れてしまう。鍵の場所とパスワードはリポジトリに入れず、~/.gradle/gradle.properties
+        // か環境変数で渡す(MULTIVIEW_UPLOAD_STORE_FILE / _STORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD)。
+        // 未設定なら従来どおり debug 鍵で署名する(署名を変えると、入っているアプリは一度消して入れ直す必要がある)。
+        if (multiviewReleaseSigningConfigured()) {
+            release {
+                storeFile file(multiviewSigningValue('MULTIVIEW_UPLOAD_STORE_FILE'))
+                storePassword multiviewSigningValue('MULTIVIEW_UPLOAD_STORE_PASSWORD')
+                keyAlias multiviewSigningValue('MULTIVIEW_UPLOAD_KEY_ALIAS')
+                keyPassword multiviewSigningValue('MULTIVIEW_UPLOAD_KEY_PASSWORD')
+            }
+        }
     }
     buildTypes {
         debug {
@@ -106,7 +128,7 @@ android {
         release {
             // Caution! In production, you need to generate your own keystore file.
             // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig multiviewReleaseSigningConfigured() ? signingConfigs.release : signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
         }
