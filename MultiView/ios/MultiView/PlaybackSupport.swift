@@ -130,6 +130,11 @@ final class StallWatchdog {
     self.onStall = onStall
   }
 
+  // 持ち主が stop() を呼ばずに手放しても、タイマー(RunLoop が保持する)を止める。
+  deinit {
+    timer?.invalidate()
+  }
+
   func start() {
     stop()
     lastTime = -1

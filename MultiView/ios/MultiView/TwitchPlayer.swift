@@ -585,6 +585,8 @@ final class TwitchNativePlayerView: UIView, PlaybackResumable, PlaybackStoppable
       nativeRetry.reset()
       ivsRetry.reset()
       applyIvsAudio()
+      // 画質の一覧がそろったので、タイルの大きさに合った上限をかける。
+      applyIvsQualityCap()
       statusLabel.isHidden = true
       player.play()
     case .buffering:
