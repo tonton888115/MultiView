@@ -1,6 +1,8 @@
 # Logs / local
 *.log
 npm-install.log
+# 実機検証のスクリーンショットなどの一時ファイル
+/tmp/
 
 # Build artifacts
 *.ipa
