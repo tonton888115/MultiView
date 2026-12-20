@@ -681,22 +681,27 @@ final class TwitchNativePlayerView: UIView, PlaybackResumable, PlaybackStoppable
   }
 
   private func receiveTwitchChat() {
-    chatSocket?.receive { [weak self] result in
-      guard let self, !self.isStopped else { return }
-      switch result {
-      case .failure:
-        self.chatSocket?.cancel(with: .goingAway, reason: nil)
-        self.chatSocket = nil
-        guard let channel = self.chatChannel else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-          guard let self, !self.isStopped, self.fallbackWebView == nil else { return }
-          self.connectTwitchChat(channel: channel)
+    guard let socket = chatSocket else { return }
+    socket.receive { [weak self] result in
+      // 受信の完了は URLSession のスレッドで呼ばれる。chatSocket(メインで書き換える)と、
+      // ギフト演出(UIKit)をメイン以外から触らないよう、処理はメインへ移す。
+      DispatchQueue.main.async {
+        guard let self, !self.isStopped, self.chatSocket === socket else { return }
+        switch result {
+        case .failure:
+          self.chatSocket?.cancel(with: .goingAway, reason: nil)
+          self.chatSocket = nil
+          guard let channel = self.chatChannel else { return }
+          DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, !self.isStopped, self.fallbackWebView == nil else { return }
+            self.connectTwitchChat(channel: channel)
+          }
+        case .success(let message):
+          if case .string(let text) = message {
+            self.handleTwitchChat(text)
+          }
+          self.receiveTwitchChat()
         }
-      case .success(let message):
-        if case .string(let text) = message {
-          self.handleTwitchChat(text)
-        }
-        self.receiveTwitchChat()
       }
     }
   }
