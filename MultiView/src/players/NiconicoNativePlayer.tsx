@@ -9,7 +9,7 @@ import type {AppSettings, NiconicoCommentSender, StreamItem} from '../types';
 import {isAdBlockedURL} from '../adblock';
 import {webFallbackScript} from '../webInject';
 import {niconicoOriginURL, niconicoPostCommentScript, niconicoQuality, niconicoSessionScript, niconicoSupportPresentation} from '../niconico';
-import {pushNiconicoComment} from '../niconicoComments';
+import {niconicoCommentStyle, pushNiconicoComment} from '../niconicoComments';
 import {publishGiftEvent} from '../giftEvents';
 import {useQualityNetworkType} from '../network';
 import {useRecoveringNativeSession} from '../useRecoveringNativeSession';
@@ -188,6 +188,7 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
         pushNiconicoComment(stream.channel, {
           id: typeof payload.id === 'string' ? payload.id : undefined,
           text: payload.text,
+          style: niconicoCommentStyle(payload.style),
         });
       } else if (payload?.type === 'niconicoEvent' && typeof payload.text === 'string') {
         // iOS parity: support events are dedicated overlays, never ordinary

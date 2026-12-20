@@ -400,3 +400,53 @@ describe('twitcasting HLS stream priority', () => {
     expect(pickTwitcastingHlsUrl(null)).toBeNull();
   });
 });
+
+import {niconicoCommentStyle} from '../niconicoComments';
+
+describe('niconico NDGR comment commands and duplicate guard (iOS parity)', () => {
+  function scriptInternals() {
+    const script = niconicoSessionScript('lv123', 'abr').replace(
+      '  attempt();\n  true;\n})();',
+      '  window.__t={modStyle:modStyle,firstSight:firstSight};\n})();',
+    );
+    const win: any = {ReactNativeWebView: {postMessage: () => undefined}};
+    new Function('window', 'TextDecoder', script)(win, class {
+      decode(bytes: Uint8Array) {
+        return String.fromCharCode(...Array.from(bytes));
+      }
+    });
+    return win.__t as {modStyle: (d?: Uint8Array) => any; firstSight: (id: string) => boolean};
+  }
+  const varint = (field: number, value: number) => [field * 8, value];
+  const bytes = (field: number, data: number[]) => [field * 8 + 2, data.length, ...data];
+
+  it('reads position, size, named and RGB colors, font and translucency from Chat.modifier', () => {
+    const {modStyle} = scriptInternals();
+    expect(modStyle(undefined)).toBeUndefined();
+    expect(modStyle(new Uint8Array([...varint(1, 2), ...varint(2, 2), ...varint(3, 1), ...varint(5, 1), ...varint(6, 1)]))).toEqual({
+      position: 'top',
+      size: 'big',
+      namedColor: 1,
+      fontFace: 'mincho',
+      translucent: true,
+    });
+    expect(modStyle(new Uint8Array([...varint(1, 1), ...bytes(4, [...varint(1, 16), ...varint(2, 32), ...varint(3, 127)])]))).toEqual({
+      position: 'bottom',
+      color: '#10207f',
+    });
+  });
+
+  it('passes each message ID once and lets messages without an ID through', () => {
+    const {firstSight} = scriptInternals();
+    expect(firstSight('abcdefgh1')).toBe(true);
+    expect(firstSight('abcdefgh1')).toBe(false);
+    expect(firstSight('')).toBe(true);
+    expect(firstSight('')).toBe(true);
+  });
+
+  it('maps named colors and rejects unexpected values', () => {
+    expect(niconicoCommentStyle({namedColor: 1, position: 'top'})).toEqual({color: '#ff0000', position: 'top'});
+    expect(niconicoCommentStyle({color: 'javascript:alert(1)', size: 'huge'})).toBeUndefined();
+    expect(niconicoCommentStyle(null)).toBeUndefined();
+  });
+});

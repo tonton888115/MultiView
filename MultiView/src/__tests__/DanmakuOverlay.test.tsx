@@ -1,6 +1,7 @@
 import React from 'react';
 import TestRenderer, {act} from 'react-test-renderer';
-import {DanmakuOverlay, danmakuLaneCount} from '../DanmakuOverlay';
+import {DanmakuOverlay, prepareComment} from '../DanmakuOverlay';
+import {DanmakuMetrics} from '../danmakuEngine';
 import type {AppSettings, StreamItem} from '../types';
 
 const mockStop = jest.fn();
@@ -37,6 +38,7 @@ const settings: AppSettings = {
   danmakuOpacity: 0.9,
   danmakuMaxLines: 0,
   danmakuMaxLength: 0,
+  danmakuEmojiScale: 1,
   niconicoLowLatency: false,
   showGiftEffects: true,
   giftSoundEnabled: true,
@@ -220,19 +222,44 @@ describe('DanmakuOverlay lifecycle', () => {
   });
 });
 
-describe('danmaku lane geometry', () => {
-  it('keeps the final lane inside the measured overlay', () => {
-    expect(danmakuLaneCount(100, 28, 0)).toBe(3);
-    expect(6 + danmakuLaneCount(100, 28, 0) * 28).toBeLessThanOrEqual(100);
+describe('danmaku comment preparation (iOS parity)', () => {
+  const metrics = DanmakuMetrics.fromSettings({width: 640, height: 360}, 20, 0.13, 0);
+  const base = {id: 'a', platform: 'niconico' as const, createdAt: 0};
+
+  it('uses the official line height and font size', () => {
+    const prepared = prepareComment({...base, text: 'abc', tokens: [{kind: 'text', text: 'abc'}]}, settings, metrics)!;
+    expect(prepared.appearance.fontSize).toBe(25);
+    expect(prepared.boxHeight).toBeCloseTo(360 / 11.3);
+    expect(prepared.position).toBe('flow');
   });
 
-  it('treats the configured line count as a cap on Fold grid cells', () => {
-    expect(danmakuLaneCount(100, 28, 10)).toBe(3);
-    expect(danmakuLaneCount(540, 28, 4)).toBe(4);
+  it('removes emoji when emoji are off and drops emoji-only comments', () => {
+    const tokens = [{kind: 'text' as const, text: 'hi '}, {kind: 'image' as const, url: 'https://example.com/e.png', alt: 'e'}];
+    const off = {...settings, showEmotes: false};
+    expect(prepareComment({...base, text: 'hi e', tokens}, off, metrics)!.tokens).toEqual([{kind: 'text', text: 'hi '}]);
+    expect(prepareComment({...base, text: 'e', tokens: [tokens[1]]}, off, metrics)).toBeNull();
   });
 
-  it('keeps one usable lane until valid layout metrics arrive', () => {
-    expect(danmakuLaneCount(0, 28, 0)).toBe(1);
-    expect(danmakuLaneCount(10, 28, 10)).toBe(1);
+  it('makes emoji comments taller when the emoji scale is above 1', () => {
+    const tokens = [{kind: 'image' as const, url: 'https://example.com/e.png', alt: 'e'}];
+    const prepared = prepareComment({...base, text: 'e', tokens}, {...settings, danmakuEmojiScale: 1.5}, metrics)!;
+    expect(prepared.boxHeight).toBeCloseTo((360 / 11.3) * 1.5);
+  });
+
+  it('applies niconico commands and shrinks wide fixed comments to fit', () => {
+    const long = 'あ'.repeat(60);
+    const prepared = prepareComment(
+      {...base, text: long, tokens: [{kind: 'text', text: long}], style: {position: 'top', size: 'big', color: '#ff0000', translucent: true}},
+      settings,
+      metrics,
+    )!;
+    expect(prepared.position).toBe('top');
+    expect(prepared.width).toBeLessThanOrEqual(641);
+    expect(prepared.appearance.textColor).toBe('#ff0000');
+    expect(prepared.appearance.opacity).toBeCloseTo(0.45);
+  });
+
+  it('respects the max length setting', () => {
+    expect(prepareComment({...base, text: 'abcdef', tokens: [{kind: 'text', text: 'abcdef'}]}, {...settings, danmakuMaxLength: 5}, metrics)).toBeNull();
   });
 });

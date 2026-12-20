@@ -1,3 +1,5 @@
+import type {DanmakuCommentStyle} from './danmakuEngine';
+
 export type PlatformId = 'kick' | 'twitch' | 'youtube' | 'niconico' | 'twitcasting';
 export type TabId = 'following' | 'ranking' | 'viewing' | 'settings';
 export type LayoutMode = 'stacked' | 'grid';
@@ -29,6 +31,8 @@ export type AppSettings = {
   danmakuOpacity: number;
   danmakuMaxLines: number;
   danmakuMaxLength: number;
+  /** 弾幕の絵文字の大きさ(1 = 文字の行の高さ。0.5〜2)。 */
+  danmakuEmojiScale: number;
   niconicoLowLatency: boolean;
   showGiftEffects: boolean;
   giftSoundEnabled: boolean;
@@ -94,6 +98,8 @@ export type ChatEvent = {
   tokens: DanmakuToken[];
   superInfo?: string;
   highlighted?: boolean;
+  /** ニコ生のコマンド(位置・大きさ・色・書体・半透明)。無ければ白・中・流れる。 */
+  style?: DanmakuCommentStyle;
   createdAt: number;
 };
 

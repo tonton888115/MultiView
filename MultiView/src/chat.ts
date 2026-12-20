@@ -66,15 +66,14 @@ function startNiconicoChat(stream: StreamItem, emit: Emit, status: Status): Chat
   // 実コメントは隠しセッション WebView の NDGR ストリームから来る(niconicoComments 経由)。
   status('ニコ生コメント受信中');
   const unsubscribe = subscribeNiconicoComments(stream.channel, comment => {
-    emit(
-      makeChatEvent(
-        'niconico',
-        comment.id ? `nico:${comment.id}` : `nico:${Date.now()}:${Math.random().toString(36).slice(2)}`,
-        comment.text,
-        textTokens(comment.text),
-        comment.author,
-      ),
+    const event = makeChatEvent(
+      'niconico',
+      comment.id ? `nico:${comment.id}` : `nico:${Date.now()}:${Math.random().toString(36).slice(2)}`,
+      comment.text,
+      textTokens(comment.text),
+      comment.author,
     );
+    emit(comment.style ? {...event, style: comment.style} : event);
   });
   return {stop: unsubscribe};
 }

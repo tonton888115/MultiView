@@ -62,6 +62,7 @@ import {useNetworkType} from './src/network';
 import {parseStreamURL} from './src/streamURL';
 import {appSafeAreaEdges} from './src/layout';
 import {orderedPlatforms, platformIds, platformInfo} from './src/platforms';
+import {defaultDanmakuSpeed} from './src/danmakuEngine';
 import {useAutoHidingChrome} from './src/useAutoHidingChrome';
 import {TabButton} from './src/components/TabButton';
 import {VolumeOverlay} from './src/components/VolumeOverlay';
@@ -87,7 +88,8 @@ const SETTINGS_KEY = 'multiview.android.settings.v2';
 const LEGACY_SETTINGS_KEY = 'multiview.android.settings.v1';
 const VOLUMES_KEY = 'multiview.android.volumes.v1';
 
-const settingsSchemaVersion = 3;
+// v4: 弾幕の速さの初期値を 70% に(iOS と同じ)。v3 までの初期値 0.13 のままなら 70% へ移す。
+const settingsSchemaVersion = 4;
 
 const defaultSettings: AppSettings = {
   settingsVersion: settingsSchemaVersion,
@@ -104,10 +106,11 @@ const defaultSettings: AppSettings = {
   wifiQuality: 'high',
   mobileQuality: 'economy',
   danmakuFontSize: 20,
-  danmakuSpeed: 0.13,
+  danmakuSpeed: defaultDanmakuSpeed,
   danmakuOpacity: 0.9,
   danmakuMaxLines: 0,
   danmakuMaxLength: 0,
+  danmakuEmojiScale: 1,
   niconicoLowLatency: false,
   showGiftEffects: true,
   giftSoundEnabled: true,
@@ -157,11 +160,21 @@ function sanitizeSettings(raw: unknown): AppSettings {
     wifiQuality: source.wifiQuality === 'economy' ? 'economy' : 'high',
     mobileQuality: source.mobileQuality === 'high' ? 'high' : 'economy',
     danmakuFontSize: clampNumber(source.danmakuFontSize, 12, 40, defaultSettings.danmakuFontSize),
-    danmakuSpeed: clampNumber(source.danmakuSpeed, 0.026, 0.39, defaultSettings.danmakuSpeed),
+    danmakuSpeed: migrateDanmakuSpeed(source.danmakuSpeed, sourceVersion),
     danmakuOpacity: clampNumber(source.danmakuOpacity, 0.3, 1, defaultSettings.danmakuOpacity),
     danmakuMaxLines: Math.round(clampNumber(source.danmakuMaxLines, 0, 20, defaultSettings.danmakuMaxLines)),
     danmakuMaxLength: Math.round(clampNumber(source.danmakuMaxLength, 0, 500, defaultSettings.danmakuMaxLength)),
+    danmakuEmojiScale: clampNumber(source.danmakuEmojiScale, 0.5, 2, defaultSettings.danmakuEmojiScale),
   };
+}
+
+// 設定 v3 までの初期値(0.13 = ニコ生公式の速さ)のままなら、新しい初期値(70%)にする。iOS と同じ移行。
+function migrateDanmakuSpeed(value: unknown, sourceVersion: number): number {
+  const speed = clampNumber(value, 0.026, 0.39, defaultSettings.danmakuSpeed);
+  if (sourceVersion < 4 && Math.abs(speed - 0.13) < 0.0001) {
+    return defaultDanmakuSpeed;
+  }
+  return speed;
 }
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {

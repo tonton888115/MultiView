@@ -1,4 +1,4 @@
-import React, {useCallback} from 'react';
+import React, {useCallback, useState} from 'react';
 import {Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {WebView} from 'react-native-webview';
@@ -18,7 +18,8 @@ import {mobileUserAgent} from '../playback';
 import {appSafeAreaEdges} from '../layout';
 import type {AppSettings} from '../types';
 import {orderedPlatforms, platformInfo} from '../platforms';
-import {LayoutModeSettingRow, NumberSettingRow, QualityRow, SettingSwitch} from '../components/settingsRows';
+import {LayoutModeSettingRow, QualityRow, SettingSwitch} from '../components/settingsRows';
+import {DanmakuSettingsModal, danmakuSettingsSummary} from './DanmakuSettingsModal';
 import {sharedStyles} from '../components/sharedStyles';
 
 export function SettingsScreen({
@@ -47,6 +48,7 @@ export function SettingsScreen({
   onNiconicoLogin: () => void;
 }) {
   const order = orderedPlatforms(settings.platformOrder);
+  const [danmakuSettingsOpen, setDanmakuSettingsOpen] = useState(false);
 
   // iOS Screens.swift confirmClearWebData と同じ確認→削除→完了通知のフロー。
   // OAuth 連携(AsyncStorage 保存)は消さない — WebView 側の Cookie/閲覧データのみ。
@@ -125,50 +127,15 @@ export function SettingsScreen({
 
       <Text style={styles.sectionTitle}>弾幕・通知</Text>
       <SettingSwitch title="弾幕を表示" value={settings.showDanmaku} onValueChange={value => onSettings({showDanmaku: value})} />
-      <SettingSwitch title="スタンプ/絵文字を弾幕に表示" value={settings.showEmotes} onValueChange={value => onSettings({showEmotes: value})} />
-      <NumberSettingRow
-        title="文字サイズ"
-        value={settings.danmakuFontSize}
-        min={12}
-        max={40}
-        step={1}
-        onChange={value => onSettings({danmakuFontSize: Math.round(value)})}
-      />
-      <NumberSettingRow
-        title="速度"
-        value={Math.round((settings.danmakuSpeed / 0.13) * 100)}
-        min={20}
-        max={300}
-        step={10}
-        formatValue={value => `${Math.round(value)}%`}
-        onChange={value => onSettings({danmakuSpeed: (Math.round(value) / 100) * 0.13})}
-      />
-      <NumberSettingRow
-        title="透過度"
-        value={Math.round(settings.danmakuOpacity * 100)}
-        min={30}
-        max={100}
-        step={5}
-        formatValue={value => `${Math.round(value)}%`}
-        onChange={value => onSettings({danmakuOpacity: Math.round(value) / 100})}
-      />
-      <NumberSettingRow
-        title="最大行数"
-        value={settings.danmakuMaxLines}
-        min={0}
-        max={20}
-        step={1}
-        formatValue={value => (value === 0 ? '自動' : String(Math.round(value)))}
-        onChange={value => onSettings({danmakuMaxLines: Math.round(value)})}
-      />
-      <NumberSettingRow
-        title="最大文字数"
-        value={settings.danmakuMaxLength}
-        min={0}
-        max={500}
-        step={25}
-        formatValue={value => (value === 0 ? '無制限' : String(Math.round(value)))}
-        onChange={value => onSettings({danmakuMaxLength: Math.round(value)})}
+      <TouchableOpacity style={sharedStyles.settingRow} onPress={() => setDanmakuSettingsOpen(true)}>
+        <Text style={styles.linkRowTitle}>速さ・大きさ・絵文字を調整</Text>
+        <Text style={styles.linkRowValue}>{danmakuSettingsSummary(settings)} ›</Text>
+      </TouchableOpacity>
+      <DanmakuSettingsModal
+        visible={danmakuSettingsOpen}
+        settings={settings}
+        onSettings={onSettings}
+        onClose={() => setDanmakuSettingsOpen(false)}
       />
       <SettingSwitch title="ギフト演出を表示" value={settings.showGiftEffects} onValueChange={value => onSettings({showGiftEffects: value, niconicoShowGift: value})} />
       <SettingSwitch title="ギフト通知音" value={settings.giftSoundEnabled} onValueChange={value => onSettings({giftSoundEnabled: value})} />
@@ -380,6 +347,18 @@ export function NiconicoLoginModal({visible, onClose}: {visible: boolean; onClos
 }
 
 const styles = StyleSheet.create({
+  linkRowTitle: {
+    flex: 1,
+    color: '#edf3fb',
+    fontSize: 15,
+    fontWeight: '700',
+    marginRight: 14,
+  },
+  linkRowValue: {
+    color: '#93a1b3',
+    fontSize: 13,
+    fontWeight: '700',
+  },
   sectionTitle: {
     color: '#f7f9fc',
     fontSize: 18,

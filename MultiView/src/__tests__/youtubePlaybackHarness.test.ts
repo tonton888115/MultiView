@@ -146,10 +146,10 @@ describe('YouTube playback regression harness', () => {
     expect(overlay).toContain('YouTubeOfficialChatBridge');
     expect(overlay).toContain('AnimatedEmoteImage');
     expect(overlay).toContain('officialYouTubePrimaryMs = 10000');
-    expect(overlay).toContain('laneReservationsRef');
+    expect(overlay).toContain('DanmakuStage');
     expect(overlay).toContain('Easing.linear');
     expect(overlay).toContain('isSuppressedYouTubeFallback');
-    expect(overlay).toContain('opacity: settings.danmakuOpacity');
+    expect(overlay).toContain('opacity: appearance.opacity');
     expect(overlay).toContain("color: '#fff'");
     expect(overlay).not.toContain('rgba(255,255,255,${settings.danmakuOpacity})');
     expect(overlay).toContain('zIndex: 12');

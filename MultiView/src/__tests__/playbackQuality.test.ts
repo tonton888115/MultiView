@@ -22,6 +22,7 @@ function settings(overrides: Partial<AppSettings> = {}): AppSettings {
     danmakuOpacity: 0.9,
     danmakuMaxLines: 0,
     danmakuMaxLength: 0,
+    danmakuEmojiScale: 1,
     niconicoLowLatency: false,
     showGiftEffects: true,
     giftSoundEnabled: true,
