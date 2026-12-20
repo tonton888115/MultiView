@@ -855,6 +855,7 @@ function ViewingScreen({
               <View key={stream.id} style={[styles.streamCellWrap, {width}]}>
                 <StreamCell
                   viewingActive={active}
+                  obscured={focused !== null}
                   stream={stream}
                   settings={settings}
                   streamCount={streams.length}
@@ -972,6 +973,7 @@ function gridSlots(streams: StreamItem[], layoutMode: AppSettings['layoutMode'])
 // されるのを防ぐ。ハンドラ props は親側で useCallback 済みの安定参照を渡す前提。
 const StreamCell = React.memo(function StreamCell({
   viewingActive,
+  obscured,
   stream,
   settings,
   streamCount,
@@ -992,6 +994,7 @@ const StreamCell = React.memo(function StreamCell({
   viewMode,
 }: {
   viewingActive?: boolean;
+  obscured?: boolean;
   stream: StreamItem;
   settings: AppSettings;
   streamCount: number;
@@ -1159,6 +1162,7 @@ const StreamCell = React.memo(function StreamCell({
         ) : (
           <StreamPlayer
             viewingActive={viewingActive}
+            obscured={obscured}
             stream={stream}
             settings={settings}
             streamCount={streamCount}
@@ -1175,7 +1179,7 @@ const StreamCell = React.memo(function StreamCell({
           <View style={sharedStyles.playerChrome} pointerEvents="box-none">
             {!chromeVisible && <Pressable style={sharedStyles.chromeRevealTouch} onPress={showChrome} />}
             {settings.showViewerCount && (
-              <ViewerCountBadge stream={stream} externalCount={webViewerCount} visible={chromeVisible} active={viewingActive !== false} />
+              <ViewerCountBadge stream={stream} externalCount={webViewerCount} visible={chromeVisible} active={viewingActive !== false && !obscured} />
             )}
             <View
               style={[sharedStyles.autoHideChrome, !chromeVisible && sharedStyles.autoHideChromeHidden]}

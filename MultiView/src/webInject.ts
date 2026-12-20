@@ -310,17 +310,24 @@ export function webFallbackScript(blockAds: boolean, platform: PlatformId) {
       }
     }
     tame();
+    // ページの変化のたびに tame() を走らせると、コメントが流れ続けるページでは毎秒何十回も
+    // querySelectorAll と innerText(画面の再計算)が走って重い。変化は 500ms にまとめて処理する。
+    var mvTameScheduled = false;
+    function scheduleTame(){
+      if (mvTameScheduled) { return; }
+      mvTameScheduled = true;
+      setTimeout(function(){
+        mvTameScheduled = false;
+        tame();
+        ${platform === 'youtube' ? 'postYouTubeViewerCount();' : ''}
+      }, 500);
+    }
     ${
       platform === 'youtube'
         ? `postYouTubeViewerCount();
-    new MutationObserver(function(){
-      tame();
-      postYouTubeViewerCount();
-    }).observe(document.documentElement, {childList:true, subtree:true});
+    new MutationObserver(scheduleTame).observe(document.documentElement, {childList:true, subtree:true});
     setInterval(postYouTubeViewerCount, 5000);`
-        : `new MutationObserver(function(){
-      tame();
-    }).observe(document.documentElement, {childList:true, subtree:true});`
+        : `new MutationObserver(scheduleTame).observe(document.documentElement, {childList:true, subtree:true});`
     }
     ${platform === 'twitcasting' ? 'setInterval(focusTwitCastingPlayer, 2000);' : ''}
     window.mvPlay=function(){

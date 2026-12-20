@@ -157,6 +157,11 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
       if (eventSessionKey !== activeSessionKeyRef.current) {
         return;
       }
+      // 隠し WebView がほかのサイトへ移っていた場合、そのページからの投稿は信用しない
+      // (偽の再生 URL に Cookie 付きで接続させられないように)。
+      if (!isTrustedSessionURL(event.nativeEvent.url)) {
+        return;
+      }
       let payload: any;
       try {
         payload = JSON.parse(event.nativeEvent.data);
@@ -419,3 +424,7 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
     </>
   );
 });
+
+function isTrustedSessionURL(url: string | undefined): boolean {
+  return typeof url === 'string' && /^https:\/\/([a-z0-9-]+\.)*nicovideo\.jp(?:[/:?#]|$)/i.test(url);
+}

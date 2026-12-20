@@ -13,7 +13,7 @@ import {
   type DanmakuPosition,
 } from './danmakuEngine';
 import {isDanmakuEnabled, isRecentDanmakuDuplicate} from './danmakuQueue';
-import {startChatClient} from './chat';
+import {markYouTubeOfficialChatActive, startChatClient} from './chat';
 import {YouTubeOfficialChatBridge} from './YouTubeOfficialChatBridge';
 import {giftEventFromChatEvent, publishGiftEvent} from './giftEvents';
 import type {AppSettings, ChatEvent, DanmakuToken, StreamItem} from './types';
@@ -321,6 +321,7 @@ export const DanmakuOverlay = React.memo(function DanmakuOverlay({
       }
       if (isOfficialYouTubeEvent(event)) {
         officialYouTubeActiveUntilRef.current = Date.now() + officialYouTubePrimaryMs;
+        markYouTubeOfficialChatActive(stream.id, officialYouTubeActiveUntilRef.current);
       } else if (isSuppressedYouTubeFallback(event, officialYouTubeActiveUntilRef.current)) {
         return;
       }
@@ -352,6 +353,7 @@ export const DanmakuOverlay = React.memo(function DanmakuOverlay({
       client.stop();
       recentEvents.clear();
       officialYouTubeActiveUntilRef.current = 0;
+      markYouTubeOfficialChatActive(stream.id, 0);
     };
   }, [enqueueEvent, ignoreStatus, showDanmaku, stream]);
 

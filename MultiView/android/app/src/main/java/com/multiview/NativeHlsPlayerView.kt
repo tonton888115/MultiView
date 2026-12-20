@@ -126,6 +126,15 @@ class NativeHlsPlayerView(context: Context) : FrameLayout(context), LifecycleEve
   private var volume = 1f
   private var liveTargetOffsetMs = 2_000L
   private var maxBitrate = 0
+  // アプリが前面にあるか(onHostPause/onHostResume)。背面とタブ切替・拡大表示の下では映像の
+  // デコードを止め、音声だけ続ける(見えない映像を毎秒数十枚デコードして発熱していた)。
+  private var hostResumed = true
+  private var videoTrackDisabled = false
+  // 映像の上限をこのビューの大きさに合わせる(タイルより大きい解像度はデコードしない)。
+  private var viewportWidth = 0
+  private var viewportHeight = 0
+  private var behindLiveWindowRetries = 0
+  private var behindLiveWindowWindowStartMs = 0L
   private val mainHandler = Handler(Looper.getMainLooper())
   private var progressWatchdogRunning = false
   private var lastProgressPositionMs = C.TIME_UNSET
@@ -275,11 +284,19 @@ class NativeHlsPlayerView(context: Context) : FrameLayout(context), LifecycleEve
         // ライブ停滞後に再生位置がライブ窓から外れた(BEHIND_LIVE_WINDOW)場合は、iOS の
         // LiveEdgeCatchUp と同様にその場でライブエッジへ戻して再準備する。フル再マウント
         // 無しで自動再開でき、失敗すれば次の onPlayerError が JS へ通知される。
+        // 短時間に繰り返す時は JS へ通知して URL の取り直しに回す(黙って無限に再準備しない)。
+        val now = SystemClock.elapsedRealtime()
+        if (now - behindLiveWindowWindowStartMs > BEHIND_LIVE_WINDOW_RESET_MS) {
+          behindLiveWindowWindowStartMs = now
+          behindLiveWindowRetries = 0
+        }
         if (
           error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
           !released &&
-          exoPlayer.currentMediaItem != null
+          exoPlayer.currentMediaItem != null &&
+          behindLiveWindowRetries < BEHIND_LIVE_WINDOW_MAX_RETRIES
         ) {
+          behindLiveWindowRetries += 1
           exoPlayer.seekToDefaultPosition()
           exoPlayer.prepare()
           return
@@ -321,6 +338,7 @@ class NativeHlsPlayerView(context: Context) : FrameLayout(context), LifecycleEve
   fun setViewingActive(next: Boolean) {
     val becameActive = !viewingActive && next
     viewingActive = next
+    applyVideoTrackEnabled()
     if (becameActive && !released && exoPlayer.currentMediaItem != null) {
       scheduleVideoOutputRebind()
       if (exoPlayer.playbackState == Player.STATE_IDLE) {
@@ -355,22 +373,50 @@ class NativeHlsPlayerView(context: Context) : FrameLayout(context), LifecycleEve
       return
     }
     maxBitrate = next
+    applyTrackConstraints()
+  }
+
+  // 高画質でも、このビュー(タイル)の実ピクセルより大きい映像は選ばない。以前は高画質で上限が無く、
+  // 半分幅のタイルでも 1080p60 をデコードしていた(iOS の AVPlayer はレイヤーの大きさを考慮する)。
+  // 小さなタイル(長辺 1280px 未満)では 30fps を上限にしてデコード量を半分にする。
+  private fun applyTrackConstraints() {
     val builder = trackSelector.buildUponParameters()
       .setExceedVideoConstraintsIfNecessary(true)
-    if (next > 0) {
+      .clearVideoSizeConstraints()
+    if (maxBitrate > 0) {
       builder
-        .setMaxVideoBitrate(next)
-        .clearVideoSizeConstraints()
+        .setMaxVideoBitrate(maxBitrate)
         .setViewportSize(640, 360, true)
+        .setMaxVideoFrameRate(Int.MAX_VALUE)
+    } else if (viewportWidth > 0 && viewportHeight > 0) {
+      builder
+        .setMaxVideoBitrate(Int.MAX_VALUE)
+        .setViewportSize(viewportWidth, viewportHeight, false)
+        .setMaxVideoFrameRate(if (maxOf(viewportWidth, viewportHeight) < SMALL_TILE_LONG_SIDE_PX) 30 else Int.MAX_VALUE)
     } else {
       builder
         .setMaxVideoBitrate(Int.MAX_VALUE)
-        .clearVideoSizeConstraints()
         .clearViewportSizeConstraints()
+        .setMaxVideoFrameRate(Int.MAX_VALUE)
     }
+    trackSelector.setParameters(builder)
+  }
+
+  private fun applyVideoTrackEnabled() {
+    if (released) {
+      return
+    }
+    val disable = !viewingActive || !hostResumed
+    if (disable == videoTrackDisabled) {
+      return
+    }
+    videoTrackDisabled = disable
     trackSelector.setParameters(
-      builder,
+      trackSelector.buildUponParameters().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, disable),
     )
+    if (!disable && exoPlayer.currentMediaItem != null) {
+      scheduleVideoOutputRebind()
+    }
   }
 
   fun setResizeMode(next: String?) {
@@ -422,6 +468,8 @@ class NativeHlsPlayerView(context: Context) : FrameLayout(context), LifecycleEve
   }
 
   override fun onHostResume() {
+    hostResumed = true
+    applyVideoTrackEnabled()
     // A TextureView surface may be destroyed while the Activity is backgrounded
     // or reconfigured even though ExoPlayer keeps advancing. Rebind the output
     // explicitly so foreground playback cannot remain audio-only/black forever.
@@ -434,13 +482,25 @@ class NativeHlsPlayerView(context: Context) : FrameLayout(context), LifecycleEve
     }
   }
 
-  override fun onHostPause() = Unit
+  override fun onHostPause() {
+    // 背面では映像を描かない(音声は続ける)。前面に戻ると onHostResume で映像を戻す。
+    hostResumed = false
+    applyVideoTrackEnabled()
+  }
 
   override fun onHostDestroy() = Unit
 
   override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
     super.onSizeChanged(width, height, oldWidth, oldHeight)
     if (width > 0 && height > 0 && (width != oldWidth || height != oldHeight)) {
+      // 大きさの目安が変わった時だけ選び直す(細かな揺れで画質を切り替えない)。
+      val bucketWidth = roundUpToBucket(width)
+      val bucketHeight = roundUpToBucket(height)
+      if (bucketWidth != viewportWidth || bucketHeight != viewportHeight) {
+        viewportWidth = bucketWidth
+        viewportHeight = bucketHeight
+        applyTrackConstraints()
+      }
       // Fold/unfold is handled as a configuration change by MainActivity, so it does not produce
       // an AppState transition or onHostResume callback. Reattach the existing TextureView after
       // the new window bounds settle; otherwise ExoPlayer can keep advancing against a stale
@@ -595,6 +655,15 @@ class NativeHlsPlayerView(context: Context) : FrameLayout(context), LifecycleEve
     const val VIDEO_OUTPUT_REBIND_DELAY_MS = 100L
     const val VIDEO_OUTPUT_REBIND_RETRY_DELAY_MS = 250L
     const val VIDEO_OUTPUT_REBIND_MAX_ATTEMPTS = 20
+    // これより小さなタイルでは 30fps を上限にする(長辺の実ピクセル)。
+    const val SMALL_TILE_LONG_SIDE_PX = 1280
+    const val BEHIND_LIVE_WINDOW_MAX_RETRIES = 3
+    const val BEHIND_LIVE_WINDOW_RESET_MS = 60_000L
+    const val VIEWPORT_BUCKET_PX = 180
+
+    // ビューの大きさを 180px 刻みに切り上げる(レイアウトの細かな揺れで画質を選び直さない)。
+    fun roundUpToBucket(value: Int): Int =
+      maxOf(VIEWPORT_BUCKET_PX, ((value + VIEWPORT_BUCKET_PX - 1) / VIEWPORT_BUCKET_PX) * VIEWPORT_BUCKET_PX)
     const val DEFAULT_USER_AGENT =
       "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
   }

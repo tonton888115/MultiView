@@ -41,6 +41,28 @@ type YouTubeChatConfig = {
 const youtubeChatMinPollMs = 700;
 const youtubeChatMaxPollMs = 1600;
 const youtubeChatReconnectMs = 3500;
+// 公式チャット(隠し WebView)から受信できている間は InnerTube のコメントは捨てている(DanmakuOverlay)。
+// その間は取りに行く間隔を空けて二重の通信と JSON 解析を減らす(iOS と同じ)。受付期間(10 秒)より短くして、
+// 公式チャットが止まったらすぐ元の間隔に戻れるようにする。
+const youtubeChatPollWhileOfficialMs = 8000;
+const youtubeOfficialChatActiveUntil = new Map<string, number>();
+
+/** 公式チャットからコメントが届いた(streamId の配信)。until まで InnerTube の取得間隔を空ける。 */
+export function markYouTubeOfficialChatActive(streamId: string, until: number): void {
+  youtubeOfficialChatActiveUntil.set(streamId, until);
+}
+
+export function youtubeOfficialChatActive(streamId: string, now = Date.now()): boolean {
+  const until = youtubeOfficialChatActiveUntil.get(streamId);
+  if (until === undefined) {
+    return false;
+  }
+  if (now >= until) {
+    youtubeOfficialChatActiveUntil.delete(streamId);
+    return false;
+  }
+  return true;
+}
 const youtubeChatSeenLimit = 20000;
 const youtubeChatSeenKeep = 12000;
 
@@ -515,7 +537,7 @@ function startYouTubeChat(stream: StreamItem, emit: Emit, status: Status): ChatC
             seen.clear();
             keep.forEach(id => seen.add(id));
           }
-          timer = setTimeout(poll, page.timeoutMs);
+          timer = setTimeout(poll, youtubeOfficialChatActive(stream.id) ? youtubeChatPollWhileOfficialMs : page.timeoutMs);
         } catch {
           if (stopped) {
             return;

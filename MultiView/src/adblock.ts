@@ -86,7 +86,13 @@ export const niconicoPopupBlockerScript = `(function(){
     });
   }
   hideComfortPopup();
-  new MutationObserver(hideComfortPopup).observe(document.documentElement, { childList: true, subtree: true });
+  // 変化のたびに innerText(画面の再計算)を読むと重いので、300ms にまとめる。
+  var scheduled = false;
+  new MutationObserver(function(){
+    if (scheduled) { return; }
+    scheduled = true;
+    setTimeout(function(){ scheduled = false; hideComfortPopup(); }, 300);
+  }).observe(document.documentElement, { childList: true, subtree: true });
 })();`;
 
 // iOS AppDelegate.swift:405 embeddedPlayerTouchShieldScript を移植。

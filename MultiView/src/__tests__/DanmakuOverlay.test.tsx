@@ -9,6 +9,7 @@ const mockStartChatClient = jest.fn((..._args: unknown[]) => ({stop: mockStop}))
 
 jest.mock('../chat', () => ({
   startChatClient: (...args: unknown[]) => mockStartChatClient(...args),
+  markYouTubeOfficialChatActive: () => undefined,
 }));
 jest.mock('../YouTubeOfficialChatBridge', () => ({
   YouTubeOfficialChatBridge: () => null,
