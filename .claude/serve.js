@@ -11,9 +11,22 @@ const types = {
 
 http
   .createServer((req, res) => {
-    let p = decodeURIComponent(req.url.split('?')[0]);
+    let p;
+    try {
+      p = decodeURIComponent(req.url.split('?')[0]);
+    } catch {
+      res.writeHead(400);
+      res.end('bad request');
+      return;
+    }
     if (p === '/') p = '/index.html';
     const file = path.join(root, p);
+    // docs/ の外(../ など)は読ませない。
+    if (file !== root && !file.startsWith(root + path.sep)) {
+      res.writeHead(404);
+      res.end('not found');
+      return;
+    }
     fs.readFile(file, (err, data) => {
       if (err) {
         res.writeHead(404);
@@ -24,4 +37,5 @@ http
       res.end(data);
     });
   })
-  .listen(5051, () => console.log('serving docs/ on http://localhost:5051'));
+  // 同じネットワークの他の端末から読めないよう、この PC からだけ受け付ける。
+  .listen(5051, '127.0.0.1', () => console.log('serving docs/ on http://localhost:5051'));
