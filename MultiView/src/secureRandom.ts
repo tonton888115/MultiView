@@ -13,6 +13,7 @@ type RandomSource = {
 
 const base64Chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
+/* eslint-disable no-bitwise */
 export function bytesFromBase64(value: string): Uint8Array {
   const clean = value.replace(/[^A-Za-z0-9+/]/g, '');
   const output: number[] = [];
@@ -28,6 +29,7 @@ export function bytesFromBase64(value: string): Uint8Array {
   }
   return Uint8Array.from(output);
 }
+/* eslint-enable no-bitwise */
 
 function defaultSource(): RandomSource {
   const webCrypto = (globalThis as {crypto?: {getRandomValues?: (array: Uint8Array) => Uint8Array}}).crypto;

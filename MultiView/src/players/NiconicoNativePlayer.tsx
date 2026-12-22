@@ -269,6 +269,8 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
         scheduleReconnect();
       }
     },
+    // settings は niconicoSupportPresentation が読む 4 項目だけに依存する(他の設定変更で作り直さない)。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       stream.id,
       stream.channel,
