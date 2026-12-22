@@ -8,6 +8,7 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import java.security.KeyStore
+import java.security.SecureRandom
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -61,6 +62,20 @@ class SecureBoxModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
     }
   }
 
+  // OAuth の state / PKCE 用の暗号用乱数(JS の Math.random は推測できるため使わない)。
+  @ReactMethod
+  fun randomBytes(count: Int, promise: Promise) {
+    try {
+      val bytes = ByteArray(count.coerceIn(1, MAX_RANDOM_BYTES))
+      secureRandom.nextBytes(bytes)
+      promise.resolve(Base64.encodeToString(bytes, Base64.NO_WRAP))
+    } catch (error: Throwable) {
+      promise.reject("E_SECURE_BOX", error.message ?: "random failed", error)
+    }
+  }
+
+  private val secureRandom = SecureRandom()
+
   private fun key(create: Boolean): SecretKey? {
     val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
     (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
@@ -85,5 +100,6 @@ class SecureBoxModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
     const val IV_BYTES = 12
     const val TAG_BITS = 128
     const val E_KEY_INVALID = "E_KEY_INVALID"
+    const val MAX_RANDOM_BYTES = 1024
   }
 }
