@@ -1,3 +1,4 @@
+import {platformIds} from './platforms';
 import {AppSettings, LayoutMode, PlatformId, StreamItem} from './types';
 
 type CompactHandoffPayload = {
@@ -73,6 +74,14 @@ export function handoffURL(streams: StreamItem[], layout: LayoutMode): string {
   return `multiview://handoff?d=${encodeURIComponent(compactHandoffCode(streams, layout))}`;
 }
 
+// 知らないサービスや空のチャンネルは捨てる(iOS の HandoffPayload.streamItems と同じ)。
+function validStreams(entries: Array<{platform?: unknown; channel?: unknown}>): Array<Pick<StreamItem, 'platform' | 'channel'>> {
+  return entries
+    .filter(entry => platformIds.includes(entry.platform as PlatformId))
+    .map(entry => ({platform: entry.platform as PlatformId, channel: typeof entry.channel === 'string' ? entry.channel.trim() : ''}))
+    .filter(entry => entry.channel.length > 0);
+}
+
 export function decodeHandoff(raw: string): {streams: Array<Pick<StreamItem, 'platform' | 'channel'>>; settings: Partial<AppSettings>} {
   const value = raw.trim();
   if (!value) {
@@ -107,17 +116,13 @@ export function decodeHandoff(raw: string): {streams: Array<Pick<StreamItem, 'pl
   };
   if (Array.isArray(obj.s)) {
     return {
-      streams: obj.s
-        .filter(entry => entry.p && entry.c)
-        .map(entry => ({platform: entry.p as PlatformId, channel: String(entry.c)})),
+      streams: validStreams(obj.s.map(entry => ({platform: entry?.p, channel: entry?.c}))),
       settings: obj.layout ? {layoutMode: obj.layout} : {},
     };
   }
   if (Array.isArray(obj.streams)) {
     return {
-      streams: obj.streams
-        .filter(entry => entry.platform && entry.channel)
-        .map(entry => ({platform: entry.platform as PlatformId, channel: String(entry.channel)})),
+      streams: validStreams(obj.streams.map(entry => ({platform: entry?.platform, channel: entry?.channel}))),
       settings: obj.settings ?? {},
     };
   }

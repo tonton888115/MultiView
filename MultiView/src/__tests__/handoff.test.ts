@@ -43,3 +43,21 @@ describe('handoff QR compatibility contract', () => {
     expect(() => decodeHandoff('')).toThrow();
   });
 });
+
+describe('handoff input validation (deep links can come from any app or page)', () => {
+  it('drops unknown platforms and empty channels', () => {
+    const code = encodeBase64Utf8(JSON.stringify({
+      v: 1,
+      s: [{p: 'twitch', c: 'ok'}, {p: 'evil', c: 'x'}, {p: 'kick', c: '   '}, {p: 'kick', c: 42}, null],
+    }));
+    expect(decodeHandoff(code).streams).toEqual([{platform: 'twitch', channel: 'ok'}]);
+  });
+
+  it('applies the same filter to the legacy {streams, settings} JSON form', () => {
+    const decoded = decodeHandoff(JSON.stringify({
+      streams: [{platform: 'youtube', channel: ' @a '}, {platform: 'nope', channel: 'b'}],
+      settings: {layoutMode: 'grid'},
+    }));
+    expect(decoded.streams).toEqual([{platform: 'youtube', channel: '@a'}]);
+  });
+});

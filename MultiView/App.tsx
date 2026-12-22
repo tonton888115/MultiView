@@ -270,13 +270,38 @@ export default function App() {
       : AsyncStorage.removeItem(PENDING_DEVICE_OAUTH_STORAGE_KEY);
   }, []);
 
+  const importHandoff = useCallback<HandoffImporter>((nextStreams, nextSettings, mode) => {
+    if (mode === 'append') {
+      // iOS Handoff「追加する」: 既存タブを保ち、未追加のものだけ足す。
+      // レイアウト等の設定は「置き換える」時のみ反映する(iOS準拠)。
+      setStreams(current => {
+        const existing = new Set(current.map(stream => stream.id));
+        return [...current, ...nextStreams.filter(stream => !existing.has(stream.id))];
+      });
+    } else {
+      setStreams(nextStreams);
+      setSettings(current => sanitizeSettings({...current, ...nextSettings}));
+    }
+    setActiveTab('viewing');
+  }, []);
+
+  // multiview://handoff は他のアプリや Web ページからも開ける。黙って視聴タブを置き換えず、
+  // 引き継ぎ画面(HandoffModal)と同じく、置き換える / 追加する / キャンセルを選んでもらう。
   const applyHandoffURL = useCallback((url: string) => {
     const decoded = decodeHandoff(url);
     const nextStreams = decoded.streams.map(stream => makeStream(stream.platform, stream.channel));
-    setStreams(nextStreams);
-    setSettings(current => ({...current, ...decoded.settings}));
-    setActiveTab('viewing');
-  }, []);
+    const layout = decoded.settings.layoutMode;
+    if (!nextStreams.length) {
+      Alert.alert('タブが空です', '受け取れる視聴タブがありませんでした。');
+      return;
+    }
+    Alert.alert(`${nextStreams.length} タブを受け取りました`, 'この端末の視聴タブをどうしますか?', [
+      // 外から渡された設定はレイアウトだけ反映する(iOS の引き継ぎもレイアウトだけを運ぶ)。
+      {text: '置き換える', style: 'destructive', onPress: () => importHandoff(nextStreams, layout ? {layoutMode: layout} : {}, 'replace')},
+      {text: '追加する', onPress: () => importHandoff(nextStreams, {}, 'append')},
+      {text: 'キャンセル', style: 'cancel'},
+    ]);
+  }, [importHandoff]);
 
   useEffect(() => {
     let mounted = true;
@@ -695,21 +720,6 @@ export default function App() {
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings(current => sanitizeSettings({...current, ...patch}));
-  }, []);
-
-  const importHandoff = useCallback<HandoffImporter>((nextStreams, nextSettings, mode) => {
-    if (mode === 'append') {
-      // iOS Handoff「追加する」: 既存タブを保ち、未追加のものだけ足す。
-      // レイアウト等の設定は「置き換える」時のみ反映する(iOS準拠)。
-      setStreams(current => {
-        const existing = new Set(current.map(stream => stream.id));
-        return [...current, ...nextStreams.filter(stream => !existing.has(stream.id))];
-      });
-    } else {
-      setStreams(nextStreams);
-      setSettings(current => sanitizeSettings({...current, ...nextSettings}));
-    }
-    setActiveTab('viewing');
   }, []);
 
   const setStreamVolume = useCallback((stream: StreamItem, volume: number) => {
