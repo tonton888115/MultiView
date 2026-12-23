@@ -1,3 +1,5 @@
+// 注入スクリプト(文字列)を実際に評価して確かめるため、テストでは Function コンストラクタを使う。
+/* eslint-disable no-new-func */
 import {escapeForInjectedString, sourceBridgeScript, webFallbackScript} from '../webInject';
 import type {PlatformId} from '../types';
 

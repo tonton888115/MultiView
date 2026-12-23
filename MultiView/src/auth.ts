@@ -1,5 +1,6 @@
 import {Linking} from 'react-native';
 import {cleanChannel, desktopUserAgent, mobileUserAgent, youtubeVideoId} from './playback';
+import {secureRandomString} from './secureRandom';
 import type {StreamItem} from './types';
 
 export const AUTH_STORAGE_KEY = 'multiview.android.auth.v1';
@@ -268,7 +269,7 @@ export async function createOAuthStart(auth: AuthState, service: Exclude<OAuthSe
     throw new Error(`${serviceLabel(service)} Client IDが未設定です`);
   }
   const redirectURI = config.redirectURI.trim() || defaultAuthState[service].config.redirectURI;
-  const state = randomString(32);
+  const state = await randomString(32);
   if (service === 'twitch') {
     const params = new URLSearchParams({
       client_id: clientId,
@@ -288,7 +289,7 @@ export async function createOAuthStart(auth: AuthState, service: Exclude<OAuthSe
     });
     return {pending: {service, state, redirectURI}, url: `https://apiv2.twitcasting.tv/oauth2/authorize?${params.toString()}`};
   }
-  const verifier = randomVerifier();
+  const verifier = await randomVerifier();
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
@@ -1043,14 +1044,12 @@ function formBody(values: Record<string, string>): string {
     .join('&');
 }
 
-function randomString(length: number): string {
-  const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  return Array.from({length}, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
+function randomString(length: number): Promise<string> {
+  return secureRandomString(length, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789');
 }
 
-function randomVerifier(): string {
-  const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~';
-  return Array.from({length: 64}, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
+function randomVerifier(): Promise<string> {
+  return secureRandomString(64, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~');
 }
 
 function errorDescription(json: any, fallback: string): string {
