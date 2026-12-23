@@ -9,7 +9,7 @@ import type {AppSettings, NiconicoCommentSender, StreamItem} from '../types';
 import {isAdBlockedURL} from '../adblock';
 import {webFallbackScript} from '../webInject';
 import {niconicoOriginURL, niconicoPostCommentScript, niconicoQuality, niconicoSessionScript, niconicoSupportPresentation} from '../niconico';
-import {pushNiconicoComment} from '../niconicoComments';
+import {niconicoCommentStyle, pushNiconicoComment} from '../niconicoComments';
 import {publishGiftEvent} from '../giftEvents';
 import {useQualityNetworkType} from '../network';
 import {useRecoveringNativeSession} from '../useRecoveringNativeSession';
@@ -157,6 +157,11 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
       if (eventSessionKey !== activeSessionKeyRef.current) {
         return;
       }
+      // 隠し WebView がほかのサイトへ移っていた場合、そのページからの投稿は信用しない
+      // (偽の再生 URL に Cookie 付きで接続させられないように)。
+      if (!isTrustedSessionURL(event.nativeEvent.url)) {
+        return;
+      }
       let payload: any;
       try {
         payload = JSON.parse(event.nativeEvent.data);
@@ -188,6 +193,7 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
         pushNiconicoComment(stream.channel, {
           id: typeof payload.id === 'string' ? payload.id : undefined,
           text: payload.text,
+          style: niconicoCommentStyle(payload.style),
         });
       } else if (payload?.type === 'niconicoEvent' && typeof payload.text === 'string') {
         // iOS parity: support events are dedicated overlays, never ordinary
@@ -263,6 +269,8 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
         scheduleReconnect();
       }
     },
+    // settings は niconicoSupportPresentation が読む 4 項目だけに依存する(他の設定変更で作り直さない)。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       stream.id,
       stream.channel,
@@ -418,3 +426,7 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
     </>
   );
 });
+
+function isTrustedSessionURL(url: string | undefined): boolean {
+  return typeof url === 'string' && /^https:\/\/([a-z0-9-]+\.)*nicovideo\.jp(?:[/:?#]|$)/i.test(url);
+}

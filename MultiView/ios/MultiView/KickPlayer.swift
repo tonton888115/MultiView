@@ -730,6 +730,8 @@ final class KickNativePlayerView: UIView, PlaybackResumable, PlaybackStoppable, 
       ivsRetry.reset()
       scheduleStableModeReset()
       applyIvsAudio()
+      // 画質の一覧がそろったので、タイルの大きさに合った上限をかける。
+      applyIvsQualityCap()
       statusLabel.isHidden = true
       player.play()
     case .buffering:

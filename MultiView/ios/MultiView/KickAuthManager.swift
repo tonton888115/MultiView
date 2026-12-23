@@ -66,22 +66,79 @@ final class KickAuthManager: NSObject, ASWebAuthenticationPresentationContextPro
     request.setValue("https://kick.com/", forHTTPHeaderField: "Referer")
   }
 
+  // Client Secret は Keychain に置く(以前は UserDefaults に平文で保存していた)。
+  // UserDefaults には Client ID とリダイレクト先だけを残す。旧形式で UserDefaults に Secret が
+  // 残っていれば、最初に読んだ時に Keychain へ移して UserDefaults からは消す。
+  private let clientSecretAccount = "client-secret"
+
   var config: KickOAuthConfig {
     get {
       guard let data = UserDefaults.standard.data(forKey: configKey),
             var config = try? JSONDecoder().decode(KickOAuthConfig.self, from: data) else {
-        return KickOAuthConfig()
+        var empty = KickOAuthConfig()
+        empty.clientSecret = loadClientSecret() ?? ""
+        return empty
       }
       if config.redirectURI.isEmpty || config.redirectURI.hasPrefix("multiview://") {
         config.redirectURI = KickOAuthConfig().redirectURI
       }
+      if !config.clientSecret.isEmpty {
+        // 旧形式: Keychain へ移せたら UserDefaults から消す(移せなければそのまま使う)。
+        if saveClientSecret(config.clientSecret) {
+          storeConfigWithoutSecret(config)
+        }
+        return config
+      }
+      config.clientSecret = loadClientSecret() ?? ""
       return config
     }
     set {
-      if let data = try? JSONEncoder().encode(newValue) {
+      if saveClientSecret(newValue.clientSecret) {
+        storeConfigWithoutSecret(newValue)
+      } else if let data = try? JSONEncoder().encode(newValue) {
+        // Keychain に書けない時だけ従来どおり(設定が消えないように)。
         UserDefaults.standard.set(data, forKey: configKey)
       }
     }
+  }
+
+  private func storeConfigWithoutSecret(_ config: KickOAuthConfig) {
+    var stripped = config
+    stripped.clientSecret = ""
+    if let data = try? JSONEncoder().encode(stripped) {
+      UserDefaults.standard.set(data, forKey: configKey)
+    }
+  }
+
+  private func loadClientSecret() -> String? {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: clientSecretAccount,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne
+    ]
+    var item: CFTypeRef?
+    guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+          let data = item as? Data else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+
+  /// 空文字なら削除する。成功したら true。
+  @discardableResult
+  private func saveClientSecret(_ secret: String) -> Bool {
+    let base: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: clientSecretAccount
+    ]
+    let deleted = SecItemDelete(base as CFDictionary)
+    guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return false }
+    guard !secret.isEmpty else { return true }
+    var item = base
+    item[kSecValueData as String] = Data(secret.utf8)
+    item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
   }
 
   var isSignedIn: Bool {

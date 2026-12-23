@@ -25,6 +25,7 @@ function ownsNativeSession(platform: StreamItem['platform']): boolean {
 // props(ハンドラ含む)は呼び出し側で安定化済み。
 export const StreamPlayer = React.memo(function StreamPlayer({
   viewingActive = true,
+  obscured = false,
   stream,
   settings,
   streamCount,
@@ -37,6 +38,8 @@ export const StreamPlayer = React.memo(function StreamPlayer({
   onViewerCount,
 }: {
   viewingActive?: boolean;
+  /** 拡大表示(フォーカス)の画面に隠れている。映像の処理と弾幕の描画を止める(音声は続ける)。 */
+  obscured?: boolean;
   stream: StreamItem;
   settings: AppSettings;
   streamCount: number;
@@ -48,6 +51,8 @@ export const StreamPlayer = React.memo(function StreamPlayer({
   onNiconicoCommentBridge?: (send: NiconicoCommentSender | null) => void;
   onViewerCount?: (count: number) => void;
 }) {
+  // 見えている間だけ映像を処理し弾幕を描く(タブ切替・拡大表示の下・背面では止める)。
+  const surfaceActive = viewingActive && !obscured;
   const [source, setSource] = useState<PlaybackSource | null>(null);
   // 自動復旧で同じURLを取り直した場合もネイティブプレイヤーを確実に作り直すための世代。
   const [playerEpoch, setPlayerEpoch] = useState(0);
@@ -418,7 +423,7 @@ export const StreamPlayer = React.memo(function StreamPlayer({
   if (stream.platform === 'niconico') {
     return (
       <NiconicoNativePlayer
-        viewingActive={viewingActive}
+        viewingActive={surfaceActive}
         stream={stream}
         settings={settings}
         streamCount={streamCount}
@@ -435,7 +440,7 @@ export const StreamPlayer = React.memo(function StreamPlayer({
   if (stream.platform === 'twitcasting') {
     return (
       <TwitcastingNativePlayer
-        viewingActive={viewingActive}
+        viewingActive={surfaceActive}
         stream={stream}
         settings={settings}
         streamCount={streamCount}
@@ -464,7 +469,7 @@ export const StreamPlayer = React.memo(function StreamPlayer({
         sourceUrl={source.url}
         headers={source.headers}
         paused={paused}
-        viewingActive={viewingActive}
+        viewingActive={surfaceActive}
         muted={muted}
         volume={volume}
         liveTargetOffsetMs={source.liveTargetOffsetMs}
@@ -524,8 +529,8 @@ export const StreamPlayer = React.memo(function StreamPlayer({
   return (
     <>
       {content}
-      <DanmakuOverlay stream={stream} settings={settings} active={viewingActive} />
-      <GiftOverlay stream={stream} settings={settings} active={viewingActive} />
+      <DanmakuOverlay stream={stream} settings={settings} active={surfaceActive} />
+      <GiftOverlay stream={stream} settings={settings} active={surfaceActive} />
     </>
   );
 });

@@ -100,6 +100,11 @@ export const TwitcastingNativePlayer = React.memo(function TwitcastingNativePlay
       if (eventSessionKey !== activeSessionKeyRef.current) {
         return;
       }
+      // 隠し WebView がほかのサイトへ移っていた場合、そのページからの投稿は信用しない
+      // (偽の再生 URL に Cookie 付きで接続させられないように)。
+      if (!isTrustedSessionURL(event.nativeEvent.url)) {
+        return;
+      }
       let payload: any;
       try {
         payload = JSON.parse(event.nativeEvent.data);
@@ -181,7 +186,9 @@ export const TwitcastingNativePlayer = React.memo(function TwitcastingNativePlay
   if (hls && shouldRenderNativeSession(true, renderWebFallback)) {
     return (
       <>
-        {sessionWebView}
+        {/* 隠し WebView はチャンネルページ(ページ自身のプレイヤー・コメント・広告つき)を読み込むので重い。
+            必要なのは HLS の URL と Cookie だけなので、映像が出たら外す(作り直す時は新しい sessionKey で再び付く)。 */}
+        {nativeFrameReady ? null : sessionWebView}
         <NativeHlsPlayer
           key={`${hls.url}:${reloadKey}:${sessionReloadTick}`}
           style={sharedStyles.nativePlayer}
@@ -242,3 +249,7 @@ export const TwitcastingNativePlayer = React.memo(function TwitcastingNativePlay
     </>
   );
 });
+
+function isTrustedSessionURL(url: string | undefined): boolean {
+  return typeof url === 'string' && /^https:\/\/([a-z0-9-]+\.)*twitcasting\.tv(?:[/:?#]|$)/i.test(url);
+}

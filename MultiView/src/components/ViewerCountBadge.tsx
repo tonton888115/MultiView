@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Animated, StyleSheet, Text} from 'react-native';
+import {Animated, AppState, StyleSheet, Text} from 'react-native';
 import type {StreamItem} from '../types';
 import {fetchViewerCount} from '../viewerCount';
 import {chromeAutoHideDelayMs} from '../useAutoHidingChrome';
@@ -91,11 +91,27 @@ export const ViewerCountBadge = React.memo(function ViewerCountBadge({
           inFlightRef.current = false;
         });
     };
-    refresh();
-    const timer = setInterval(refresh, 30000);
+    // アプリが背面の間は取りに行かない(視聴ページの HTML を丸ごと落として解析するため重い)。
+    // 前面に戻ったらすぐ一度取り直す。
+    let background = AppState.currentState === 'background';
+    const tick = () => {
+      if (!background) {
+        refresh();
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 30000);
+    const subscription = AppState.addEventListener('change', state => {
+      const wasBackground = background;
+      background = state === 'background';
+      if (wasBackground && !background) {
+        refresh();
+      }
+    });
     return () => {
       cancelled = true;
       clearInterval(timer);
+      subscription.remove();
     };
   }, [active, reveal, stream]);
 
