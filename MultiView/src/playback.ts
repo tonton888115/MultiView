@@ -295,7 +295,7 @@ async function resolveTwitcasting(stream: StreamItem): Promise<PlaybackSource> {
   const channel = cleanChannel(stream.channel);
   const target = encodeURIComponent(channel);
   const url = `https://twitcasting.tv/streamserver.php?target=${target}&mode=client&player=pc_web`;
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: {
       Accept: 'application/json, text/plain, */*',
       'Accept-Language': 'ja-JP,ja;q=0.9,en-US;q=0.7,en;q=0.6',
@@ -304,7 +304,7 @@ async function resolveTwitcasting(stream: StreamItem): Promise<PlaybackSource> {
       Origin: 'https://twitcasting.tv',
       'X-Requested-With': 'XMLHttpRequest',
     },
-  });
+  }, 15000);
   if (!response.ok) {
     throw new Error(`ツイキャス HTTP ${response.status}`);
   }

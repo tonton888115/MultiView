@@ -356,14 +356,14 @@ function startKickChat(stream: StreamItem, emit: Emit, status: Status): ChatClie
 
 async function fetchKickChannelInfo(channel: string): Promise<{chatroomId: string; channelId?: string}> {
   const url = `https://kick.com/api/v2/channels/${encodeURIComponent(channel)}`;
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: {
       Accept: 'application/json, text/plain, */*',
       'User-Agent': mobileUserAgent,
       Referer: `https://kick.com/${channel}`,
       Origin: 'https://kick.com',
     },
-  });
+  }, 10000);
   if (!response.ok) {
     throw new Error(`Kickコメント情報取得失敗 HTTP ${response.status}`);
   }
@@ -909,7 +909,7 @@ async function fetchTwitCastingMovieId(channel: string): Promise<string> {
 }
 
 async function fetchTwitCastingSubscribeURL(movieId: string, channel: string): Promise<string> {
-  const response = await fetch('https://twitcasting.tv/eventpubsuburl.php', {
+  const response = await fetchWithTimeout('https://twitcasting.tv/eventpubsuburl.php', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -920,7 +920,7 @@ async function fetchTwitCastingSubscribeURL(movieId: string, channel: string): P
       'X-Requested-With': 'XMLHttpRequest',
     },
     body: `movie_id=${encodeURIComponent(movieId)}`,
-  });
+  }, 10000);
   const json = await response.json();
   const url = stringValue(json?.url);
   if (!url) {
