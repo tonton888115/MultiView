@@ -106,8 +106,12 @@ export function FocusModal({
       await onAuth(nextAuth, operationBase);
       operationBase = nextAuth;
     };
+    // 投稿自体は成功し、その後の認証情報の保存だけ失敗した場合に、Web チャットへ
+    // 同じ文面をもう一度入力して二重投稿しない。
+    let posted = false;
     postStreamComment(auth, stream, text, commitOperationAuth)
       .then(async nextAuth => {
+        posted = true;
         await commitOperationAuth(nextAuth);
         if (isCurrent()) {
           setCommentText('');
@@ -118,7 +122,7 @@ export function FocusModal({
         if (!isCurrent()) {
           return;
         }
-        if (!chatRef.current) {
+        if (posted || !chatRef.current) {
           setCommentStatus(error instanceof Error ? error.message : String(error));
           return;
         }
