@@ -32,7 +32,7 @@ jobs:
         working-directory: MultiView
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # コメント(弾幕)の配置エンジンの検証。数秒で終わる。失敗したらビルドへ進まない。
       - name: Check danmaku layout engine
@@ -42,7 +42,7 @@ jobs:
           "$RUNNER_TEMP/danmaku-checks"
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
 
@@ -87,7 +87,7 @@ jobs:
           echo "Built **$IPA_NAME** from \`${GITHUB_REF_NAME}\` (${GITHUB_SHA::7})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: MultiView-unsigned-ipa
           path: MultiView/ios/build/Build/Products/Release-iphoneos/MultiView-*.ipa
@@ -97,7 +97,7 @@ jobs:
       # Removes only this workflow's own older runs and older IPA artifacts. Runs and
       # artifacts of any other workflow in the repository are left alone.
       - name: Delete old IPA artifacts and workflow runs
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const owner = context.repo.owner;
