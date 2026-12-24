@@ -44,7 +44,12 @@
   var audioOn = P.get('audio') === '1';
   var quality = P.get('quality') || 'high';
   var volume = Math.max(0, Math.min(1, parseFloat(P.get('vol') || '1') || 0));
-  var proxy = P.get('proxy') || '';
+  // Optional CORS proxy prefix for the Kick channel lookup. Only an https:// URL is
+  // accepted, so a crafted link cannot point the fetch at a plain-http or script URL.
+  var proxy = (function (value) {
+    if (!value) return '';
+    try { return new URL(value).protocol === 'https:' ? value : ''; } catch (e) { return ''; }
+  })(P.get('proxy') || '');
   var D = {
     fontSize: parseFloat(P.get('fs')) || 20,
     speed: parseFloat(P.get('sp')) || 0.13,
@@ -311,7 +316,7 @@
   function connectKick() {
     fetch(viaProxy('https://kick.com/api/v2/channels/' + encodeURIComponent(channel)), { headers: { Accept: 'application/json' } })
       .then(function (r) { return r.json(); })
-      .then(function (d) { var id = d && d.chatroom && d.chatroom.id; if (!id) { showMsg('Kick: 取得失敗'); return; } subKick(id); })
+      .then(function (d) { var id = d && d.chatroom && d.chatroom.id; if (!/^\d+$/.test(String(id || ''))) { showMsg('Kick: 取得失敗'); return; } subKick(String(id)); })
       .catch(function () { showMsg('Kick: コメント取得に失敗 (プロキシ設定が必要かも)'); });
   }
   function subKick(id) {
