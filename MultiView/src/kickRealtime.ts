@@ -1,3 +1,5 @@
+import {fetchWithTimeout} from './network';
+
 // Kick のチャット realtime 接続。2026-10 に Pusher(ws-us2 / 32cbd69e…)は
 // 「App key not in this cluster」で即切断されるようになり、公式 Web は
 // web.kick.com の交渉 API が返す provider(現状 Centrifugo)へ接続している。
@@ -56,14 +58,14 @@ export function kickRealtimeClientId(): string {
 }
 
 export async function negotiateKickRealtimeApp(channelId: string, clientId: string): Promise<KickRealtimeApp> {
-  const response = await fetch(`${kickWebAPI}/channels/${encodeURIComponent(channelId)}/chat/connection`, {
+  const response = await fetchWithTimeout(`${kickWebAPI}/channels/${encodeURIComponent(channelId)}/chat/connection`, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', Accept: 'application/json', Origin: kickRealtimeOrigin},
     body: JSON.stringify({
       client: {id: clientId, type: 'web'},
       capabilities: {accepted_providers: [{provider: 'pusher'}, {provider: 'centrifugo'}]},
     }),
-  });
+  }, 10000);
   if (!response.ok) {
     throw new Error(`Kick realtime交渉失敗 HTTP ${response.status}`);
   }
@@ -75,11 +77,11 @@ export async function negotiateKickRealtimeApp(channelId: string, clientId: stri
 }
 
 export async function fetchKickCentrifugoToken(clientId: string): Promise<string> {
-  const response = await fetch(`${kickWebAPI}/auth/connection`, {
+  const response = await fetchWithTimeout(`${kickWebAPI}/auth/connection`, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', Accept: 'application/json', Origin: kickRealtimeOrigin},
     body: JSON.stringify({client_id: clientId}),
-  });
+  }, 10000);
   if (!response.ok) {
     throw new Error(`Kickコメント認証失敗 HTTP ${response.status}`);
   }

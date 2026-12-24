@@ -17,7 +17,6 @@ export const ViewerCountBadge = React.memo(function ViewerCountBadge({
 }) {
   const [count, setCount] = useState<number | null>(null);
   const opacity = useRef(new Animated.Value(0)).current;
-  const inFlightRef = useRef(false);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearHideTimer = useCallback(() => {
@@ -72,11 +71,14 @@ export const ViewerCountBadge = React.memo(function ViewerCountBadge({
       return;
     }
     let cancelled = false;
+    // 取得中フラグはこの effect の実行ごとに持つ。共有すると、配信の切り替えや視聴タブ復帰の
+    // 直後に前の取得がまだ終わっていないだけで最初の取得が飛ばされ、表示が 30 秒遅れる。
+    let inFlight = false;
     const refresh = () => {
-      if (inFlightRef.current) {
+      if (inFlight) {
         return;
       }
-      inFlightRef.current = true;
+      inFlight = true;
       fetchViewerCount(stream)
         .then(value => {
           if (!cancelled && value != null) {
@@ -88,7 +90,7 @@ export const ViewerCountBadge = React.memo(function ViewerCountBadge({
           // Keep the last known count, including values bridged from a YouTube WebView.
         })
         .finally(() => {
-          inFlightRef.current = false;
+          inFlight = false;
         });
     };
     // アプリが背面の間は取りに行かない(視聴ページの HTML を丸ごと落として解析するため重い)。

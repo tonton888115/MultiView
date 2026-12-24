@@ -2,6 +2,10 @@ import {Linking} from 'react-native';
 import {cleanChannel, desktopUserAgent, mobileUserAgent, youtubeVideoId} from './playback';
 import {secureRandomString} from './secureRandom';
 import type {StreamItem} from './types';
+import {fetchWithTimeout} from './network';
+
+// Android の fetch には既定のタイムアウトが無く、応答の無い接続で永久に待つことがある。
+const authRequestTimeoutMs = 30000;
 
 export const AUTH_STORAGE_KEY = 'multiview.android.auth.v1';
 export const PENDING_OAUTH_STORAGE_KEY = 'multiview.android.pending-oauth.v1';
@@ -346,14 +350,14 @@ export async function requestYouTubeDeviceCode(auth: AuthState): Promise<YouTube
   if (!clientId) {
     throw new Error('YouTube Client IDが未設定です');
   }
-  const response = await fetch('https://oauth2.googleapis.com/device/code', {
+  const response = await fetchWithTimeout('https://oauth2.googleapis.com/device/code', {
     method: 'POST',
     headers: {'Content-Type': 'application/x-www-form-urlencoded'},
     body: formBody({
       client_id: clientId,
       scope: 'https://www.googleapis.com/auth/youtube.force-ssl',
     }),
-  });
+  }, authRequestTimeoutMs);
   const json = await response.json();
   if (!response.ok || !json.device_code || !json.user_code) {
     throw new Error(errorDescription(json, `YouTube device code取得失敗 HTTP ${response.status}`));
@@ -457,11 +461,11 @@ export async function requestTwitchDeviceCode(auth: AuthState): Promise<PendingD
   if (!clientId) {
     throw new Error('Twitch Client IDが未設定です');
   }
-  const response = await fetch('https://id.twitch.tv/oauth2/device', {
+  const response = await fetchWithTimeout('https://id.twitch.tv/oauth2/device', {
     method: 'POST',
     headers: {'Content-Type': 'application/x-www-form-urlencoded'},
     body: formBody({client_id: clientId, scopes: twitchChatScopes}),
-  });
+  }, authRequestTimeoutMs);
   const json = await response.json().catch(() => ({}));
   if (!response.ok || !json.device_code || !json.user_code || !json.verification_uri) {
     throw new Error(errorDescription(json, `Twitch device code取得失敗 HTTP ${response.status}`));
@@ -477,7 +481,7 @@ export async function requestTwitchDeviceCode(auth: AuthState): Promise<PendingD
 }
 
 export async function pollYouTubeDeviceToken(auth: AuthState, code: YouTubeDeviceCode): Promise<AuthState | null> {
-  const response = await fetch('https://oauth2.googleapis.com/token', {
+  const response = await fetchWithTimeout('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: {'Content-Type': 'application/x-www-form-urlencoded'},
     body: formBody({
@@ -485,7 +489,7 @@ export async function pollYouTubeDeviceToken(auth: AuthState, code: YouTubeDevic
       device_code: code.deviceCode,
       grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
     }),
-  });
+  }, authRequestTimeoutMs);
   const json = await response.json();
   if (!response.ok) {
     if (json.error === 'authorization_pending') {
@@ -511,7 +515,7 @@ export async function pollYouTubeDeviceToken(auth: AuthState, code: YouTubeDevic
 }
 
 export async function pollTwitchDeviceToken(auth: AuthState, code: PendingDeviceOAuth): Promise<AuthState | null> {
-  const response = await fetch('https://id.twitch.tv/oauth2/token', {
+  const response = await fetchWithTimeout('https://id.twitch.tv/oauth2/token', {
     method: 'POST',
     headers: {'Content-Type': 'application/x-www-form-urlencoded'},
     body: formBody({
@@ -520,7 +524,7 @@ export async function pollTwitchDeviceToken(auth: AuthState, code: PendingDevice
       device_code: code.deviceCode,
       grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
     }),
-  });
+  }, authRequestTimeoutMs);
   const json = await response.json().catch(() => ({}));
   if (!response.ok) {
     const pending = String(json.error ?? json.message ?? '').toLowerCase().replace(/\s+/g, '_');
@@ -652,20 +656,20 @@ async function postKick(
 ): Promise<AuthState> {
   const {auth: nextAuth, token} = await authorizedToken(auth, 'kick', onAuthUpdated);
   const slug = serviceChannelSlug(channel);
-  const lookup = await fetch(`https://api.kick.com/public/v1/channels?slug=${encodeURIComponent(slug)}`, {
+  const lookup = await fetchWithTimeout(`https://api.kick.com/public/v1/channels?slug=${encodeURIComponent(slug)}`, {
     headers: {...browserHeaders, Authorization: `Bearer ${token.accessToken}`},
-  });
+  }, authRequestTimeoutMs);
   const lookupJson = await lookup.json().catch(() => ({}));
   const row = lookupJson?.data?.[0];
   const broadcasterID = numberValue(row?.broadcaster_user_id ?? row?.user_id);
   if (!lookup.ok || broadcasterID == null) {
     throw new Error(errorDescription(lookupJson, `KickチャンネルIDを取得できません HTTP ${lookup.status}`));
   }
-  const response = await fetch('https://api.kick.com/public/v1/chat', {
+  const response = await fetchWithTimeout('https://api.kick.com/public/v1/chat', {
     method: 'POST',
     headers: {...browserHeaders, Authorization: `Bearer ${token.accessToken}`, 'Content-Type': 'application/json'},
     body: JSON.stringify({broadcaster_user_id: broadcasterID, content: content.slice(0, 500), type: 'user'}),
-  });
+  }, authRequestTimeoutMs);
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(errorDescription(body, `Kickコメント送信に失敗しました HTTP ${response.status}`));
@@ -688,18 +692,18 @@ async function postTwitch(
     await onAuthUpdated?.(nextAuth);
   }
   const login = serviceChannelSlug(channel);
-  const response = await fetch(`https://api.twitch.tv/helix/users?login=${encodeURIComponent(login)}`, {
+  const response = await fetchWithTimeout(`https://api.twitch.tv/helix/users?login=${encodeURIComponent(login)}`, {
     headers: {
       Authorization: `Bearer ${token.accessToken}`,
       'Client-Id': auth.twitch.config.clientId.trim(),
     },
-  });
+  }, authRequestTimeoutMs);
   const json = await response.json().catch(() => ({}));
   const broadcasterID = json?.data?.[0]?.id;
   if (!response.ok || !broadcasterID) {
     throw new Error(errorDescription(json, `TwitchチャンネルIDを取得できません HTTP ${response.status}`));
   }
-  const send = await fetch('https://api.twitch.tv/helix/chat/messages', {
+  const send = await fetchWithTimeout('https://api.twitch.tv/helix/chat/messages', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token.accessToken}`,
@@ -707,7 +711,7 @@ async function postTwitch(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({broadcaster_id: broadcasterID, sender_id: senderID, message: content}),
-  });
+  }, authRequestTimeoutMs);
   if (!send.ok) {
     const body = await send.text().catch(() => '');
     throw new Error(body.trim() || `Twitchコメント送信に失敗しました HTTP ${send.status}`);
@@ -723,15 +727,15 @@ async function postTwitcasting(
 ): Promise<AuthState> {
   const {auth: nextAuth, token} = await authorizedToken(auth, 'twitcasting', onAuthUpdated);
   const user = serviceChannelSlug(channel);
-  const latest = await fetch(`https://frontendapi.twitcasting.tv/users/${encodeURIComponent(user)}/latest-movie`, {
+  const latest = await fetchWithTimeout(`https://frontendapi.twitcasting.tv/users/${encodeURIComponent(user)}/latest-movie`, {
     headers: {Accept: 'application/json', 'User-Agent': mobileUserAgent},
-  });
+  }, authRequestTimeoutMs);
   const latestJson = await latest.json().catch(() => ({}));
   const movieID = stringValue(latestJson?.movie?.id);
   if (!latest.ok || !movieID) {
     throw new Error(errorDescription(latestJson, `ツイキャス配信IDを取得できません HTTP ${latest.status}`));
   }
-  const send = await fetch(`https://apiv2.twitcasting.tv/movies/${encodeURIComponent(movieID)}/comments`, {
+  const send = await fetchWithTimeout(`https://apiv2.twitcasting.tv/movies/${encodeURIComponent(movieID)}/comments`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token.accessToken}`,
@@ -740,7 +744,7 @@ async function postTwitcasting(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({comment: content.slice(0, 140), sns: 'none'}),
-  });
+  }, authRequestTimeoutMs);
   if (!send.ok) {
     const body = await send.text().catch(() => '');
     throw new Error(body.trim() || `ツイキャスコメント送信に失敗しました HTTP ${send.status}`);
@@ -759,15 +763,15 @@ async function postYouTube(
   if (!videoID) {
     throw new Error('YouTubeライブ動画IDを取得できません');
   }
-  const details = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails&id=${encodeURIComponent(videoID)}`, {
+  const details = await fetchWithTimeout(`https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails&id=${encodeURIComponent(videoID)}`, {
     headers: {Authorization: `Bearer ${token.accessToken}`},
-  });
+  }, authRequestTimeoutMs);
   const detailsJson = await details.json().catch(() => ({}));
   const liveChatID = detailsJson?.items?.[0]?.liveStreamingDetails?.activeLiveChatId;
   if (!details.ok || !liveChatID) {
     throw new Error(errorDescription(detailsJson, `YouTubeライブチャットIDを取得できません HTTP ${details.status}`));
   }
-  const send = await fetch('https://www.googleapis.com/youtube/v3/liveChat/messages?part=snippet', {
+  const send = await fetchWithTimeout('https://www.googleapis.com/youtube/v3/liveChat/messages?part=snippet', {
     method: 'POST',
     headers: {Authorization: `Bearer ${token.accessToken}`, 'Content-Type': 'application/json'},
     body: JSON.stringify({
@@ -777,7 +781,7 @@ async function postYouTube(
         textMessageDetails: {messageText: content},
       },
     }),
-  });
+  }, authRequestTimeoutMs);
   if (!send.ok) {
     const body = await send.text().catch(() => '');
     throw new Error(body.trim() || `YouTubeコメント送信に失敗しました HTTP ${send.status}`);
@@ -865,9 +869,9 @@ async function validateTwitch(accessToken: string): Promise<string> {
 }
 
 async function validateTwitchSession(accessToken: string): Promise<{userID: string; expiresInSeconds?: number}> {
-  const response = await fetch('https://id.twitch.tv/oauth2/validate', {
+  const response = await fetchWithTimeout('https://id.twitch.tv/oauth2/validate', {
     headers: {Authorization: `OAuth ${accessToken}`},
-  });
+  }, authRequestTimeoutMs);
   const json = await response.json().catch(() => ({}));
   if (!response.ok || !json.user_id) {
     throw taggedRefreshError(errorDescription(json, 'TwitchユーザーIDを取得できません'), response.status);
@@ -908,11 +912,11 @@ async function refreshKickToken(config: ServiceAuthConfig, refreshToken: string)
 }
 
 async function kickTokenRequest(config: ServiceAuthConfig, values: Record<string, string>, previousRefreshToken?: string): Promise<OAuthToken> {
-  const response = await fetch('https://id.kick.com/oauth/token', {
+  const response = await fetchWithTimeout('https://id.kick.com/oauth/token', {
     method: 'POST',
     headers: {...browserHeaders, Origin: 'https://kick.com', Referer: 'https://kick.com/', 'Content-Type': 'application/x-www-form-urlencoded'},
     body: formBody(values),
-  });
+  }, authRequestTimeoutMs);
   const json = await response.json().catch(() => ({}));
   if (!response.ok || !json.access_token) {
     throw taggedRefreshError(errorDescription(json, `Kick token取得失敗 HTTP ${response.status}`), response.status);
@@ -926,7 +930,7 @@ async function kickTokenRequest(config: ServiceAuthConfig, values: Record<string
 }
 
 async function refreshTwitchToken(config: ServiceAuthConfig, previous: OAuthToken): Promise<OAuthToken> {
-  const response = await fetch('https://id.twitch.tv/oauth2/token', {
+  const response = await fetchWithTimeout('https://id.twitch.tv/oauth2/token', {
     method: 'POST',
     headers: {'Content-Type': 'application/x-www-form-urlencoded'},
     body: formBody({
@@ -934,7 +938,7 @@ async function refreshTwitchToken(config: ServiceAuthConfig, previous: OAuthToke
       grant_type: 'refresh_token',
       refresh_token: previous.refreshToken ?? '',
     }),
-  });
+  }, authRequestTimeoutMs);
   const json = await response.json().catch(() => ({}));
   if (!response.ok || !json.access_token || !json.refresh_token) {
     throw taggedRefreshError(errorDescription(json, `Twitch token更新失敗 HTTP ${response.status}`), response.status);
@@ -949,7 +953,7 @@ async function refreshTwitchToken(config: ServiceAuthConfig, previous: OAuthToke
 }
 
 async function refreshYouTubeToken(config: ServiceAuthConfig, refreshToken: string): Promise<OAuthToken> {
-  const response = await fetch('https://oauth2.googleapis.com/token', {
+  const response = await fetchWithTimeout('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: {'Content-Type': 'application/x-www-form-urlencoded'},
     body: formBody({
@@ -957,7 +961,7 @@ async function refreshYouTubeToken(config: ServiceAuthConfig, refreshToken: stri
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
     }),
-  });
+  }, authRequestTimeoutMs);
   const json = await response.json().catch(() => ({}));
   if (!response.ok || !json.access_token) {
     throw taggedRefreshError(errorDescription(json, `YouTube token更新失敗 HTTP ${response.status}`), response.status);
@@ -975,9 +979,9 @@ async function resolveYouTubeVideoID(raw: string): Promise<string | null> {
   const target = trimmed.includes('youtube.com') || trimmed.includes('youtu.be')
     ? trimmed
     : `https://www.youtube.com/${trimmed.startsWith('@') ? trimmed : `@${trimmed}`}/live`;
-  const response = await fetch(target, {
+  const response = await fetchWithTimeout(target, {
     headers: {'User-Agent': desktopUserAgent, 'Accept-Language': 'ja-JP,ja;q=0.9,en-US;q=0.7,en;q=0.6'},
-  });
+  }, authRequestTimeoutMs);
   const finalID = youtubeVideoId(response.url);
   if (finalID) {
     return finalID;
