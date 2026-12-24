@@ -6,7 +6,8 @@ export function escapeForInjectedString(value: string) {
   return value
     .replace(/\\/g, '\\\\')
     .replace(/'/g, "\\'")
-    .replace(/\r?\n/g, ' ');
+    // 文字列リテラル内に置けない改行類(単独の CR、古い WebView では U+2028/2029 も)を空白にする。
+    .replace(/\r\n|[\r\n\u2028\u2029]/g, ' ');
 }
 
 export function injectWebComment(webView: WebView | null, text: string) {
