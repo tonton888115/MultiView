@@ -64,10 +64,18 @@ $outDir = Split-Path -Path $Output -Parent
 if ($outDir -and -not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
 
 Write-Host "Downloading IPA from $($ipa.url)"
-# curl.exe を使う: 成果物URLは api.codemagic.io（要 x-auth-token）→ S3 プリサインURL へ
-# クロスホスト301する。Invoke-WebRequest は x-auth-token を S3 にも転送してしまい署名auth
-# が壊れ ExpiredToken/Forbidden になる。curl -L はクロスホスト時に認証ヘッダを落とすので正しい。
-& curl.exe -sS -L --fail -H "x-auth-token: $token" -o $Output $ipa.url
+# 成果物URLは api.codemagic.io（要 x-auth-token）→ S3 プリサインURL へクロスホスト301する。
+# curl -L も Invoke-WebRequest も -H で付けた独自ヘッダ(x-auth-token)をリダイレクト先の別ホストへ
+# そのまま送ってしまう(curl が別ホストで落とすのは Authorization と Cookie だけ)。トークンを
+# S3 へ渡さないよう、1回目はリダイレクトを追わずに転送先URLだけ受け取り、2回目はトークン無しで取りに行く。
+$redirectUrl = & curl.exe -sS --fail -o NUL -w '%{redirect_url}' -H "x-auth-token: $token" $ipa.url
+if ($LASTEXITCODE -ne 0) { throw "IPA download failed (curl exit $LASTEXITCODE)" }
+if ([string]::IsNullOrWhiteSpace($redirectUrl)) {
+    # リダイレクトされない場合は api.codemagic.io から直接受け取る(トークンは同じホストにだけ送る)。
+    & curl.exe -sS --fail -H "x-auth-token: $token" -o $Output $ipa.url
+} else {
+    & curl.exe -sS -L --fail -o $Output $redirectUrl.Trim()
+}
 if ($LASTEXITCODE -ne 0) { throw "IPA download failed (curl exit $LASTEXITCODE)" }
 $sizeMB = [math]::Round((Get-Item $Output).Length / 1MB, 2)
 Write-Host "Saved: $Output ($sizeMB MB)"
