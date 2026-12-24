@@ -493,9 +493,10 @@ describe('auth lifecycle', () => {
       userID: 'user-1',
       scope: 'user:read:chat user:write:chat',
     });
-    expect(fetchMock).toHaveBeenNthCalledWith(2, 'https://id.twitch.tv/oauth2/validate', {
+    expect(fetchMock).toHaveBeenNthCalledWith(2, 'https://id.twitch.tv/oauth2/validate', expect.objectContaining({
       headers: {Authorization: 'OAuth access-1'},
-    });
+      signal: expect.anything(),
+    }));
   });
 
   it('preserves issued Twitch tokens when validation is temporarily unavailable and resolves user id on send', async () => {
@@ -537,9 +538,10 @@ describe('auth lifecycle', () => {
     expect(onAuthUpdated).toHaveBeenCalledWith(expect.objectContaining({
       twitch: expect.objectContaining({token: expect.objectContaining({userID: 'user-1'})}),
     }));
-    expect(sendFetch).toHaveBeenNthCalledWith(1, 'https://id.twitch.tv/oauth2/validate', {
+    expect(sendFetch).toHaveBeenNthCalledWith(1, 'https://id.twitch.tv/oauth2/validate', expect.objectContaining({
       headers: {Authorization: 'OAuth access-1'},
-    });
+      signal: expect.anything(),
+    }));
   });
 
   it('rotates an expired Twitch token before posting and returns the refreshed auth state', async () => {
