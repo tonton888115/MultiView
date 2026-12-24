@@ -56,31 +56,49 @@ export function FocusModal({
   const {chromeVisible, showChrome} = useAutoHidingChrome(stream?.id ?? 'closed');
   const [webViewerCount, setWebViewerCount] = useState<number | null>(null);
 
+  // 送信中の二重送信を防ぎ、送信中に別の配信へ切り替えたら古い結果で表示を上書きしない。
+  const sendingRef = useRef(false);
+  const streamIdRef = useRef(stream?.id);
+  streamIdRef.current = stream?.id;
+
   useEffect(() => {
     setCommentText('');
+    setCommentStatus('');
     setWebViewerCount(null);
   }, [stream?.id]);
 
   const sendComment = useCallback(() => {
     const text = commentText.trim();
-    if (!text || !stream) {
+    if (!text || !stream || sendingRef.current) {
       return;
     }
+    const sentStreamId = stream.id;
+    const isCurrent = () => streamIdRef.current === sentStreamId;
+    sendingRef.current = true;
+    const finish = () => {
+      sendingRef.current = false;
+    };
     setCommentStatus('送信中');
     if (stream.platform === 'niconico') {
       const send = niconicoCommentRef.current;
       if (!send) {
+        finish();
         setCommentStatus('ニコ生のコメント接続がまだ準備できていません。再読み込み後にもう一度試してください。');
         return;
       }
       send(text)
         .then(() => {
-          setCommentText('');
-          setCommentStatus('送信しました');
+          if (isCurrent()) {
+            setCommentText('');
+            setCommentStatus('送信しました');
+          }
         })
         .catch(error => {
-          setCommentStatus(error instanceof Error ? error.message : String(error));
-        });
+          if (isCurrent()) {
+            setCommentStatus(error instanceof Error ? error.message : String(error));
+          }
+        })
+        .finally(finish);
       return;
     }
     let operationBase = auth;
@@ -91,17 +109,23 @@ export function FocusModal({
     postStreamComment(auth, stream, text, commitOperationAuth)
       .then(async nextAuth => {
         await commitOperationAuth(nextAuth);
-        setCommentText('');
-        setCommentStatus('送信しました');
+        if (isCurrent()) {
+          setCommentText('');
+          setCommentStatus('送信しました');
+        }
       })
       .catch(error => {
+        if (!isCurrent()) {
+          return;
+        }
         if (!chatRef.current) {
           setCommentStatus(error instanceof Error ? error.message : String(error));
           return;
         }
         injectWebComment(chatRef.current, text);
         setCommentStatus('Webチャット入力を試行しました（未確認）');
-      });
+      })
+      .finally(finish);
   }, [auth, commentText, onAuth, stream]);
 
   const removeFocused = useCallback(() => {
