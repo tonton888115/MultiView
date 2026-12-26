@@ -64,8 +64,8 @@ export function webStreamURL(stream: StreamItem): string {
       if (id) {
         return `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
       }
-      const path = channel.startsWith('@') || channel.includes('/') ? channel : `@${channel}`;
-      return `https://m.youtube.com/${path.replace(/^\/+/, '')}/live`;
+      const path = youtubeChannelPath(channel);
+      return `https://m.youtube.com/${path.includes('/') || path.startsWith('@') ? path : `@${path}`}/live`;
     }
     case 'niconico':
       return `https://live.nicovideo.jp/watch/${encodeURIComponent(channel)}`;
@@ -415,6 +415,20 @@ export function youtubeVideoId(raw: string): string | null {
   return null;
 }
 
+// '@handle/live' や 'channel/UC…/featured' のようにタブ部分まで入った値(以前の URL 解析で
+// 保存されたものを含む)から、チャンネル部分('@handle' / 'channel/UC…' / 'c/名前' / 'user/名前')を取り出す。
+export function youtubeChannelPath(raw: string): string {
+  const trimmed = raw.trim();
+  const parts = trimmed.replace(/^\/+/, '').split(/[/?#]/).filter(Boolean);
+  if (parts[0]?.startsWith('@')) {
+    return parts[0].replace(/^@+/, '@');
+  }
+  if (['channel', 'c', 'user'].includes(parts[0] ?? '') && parts[1]) {
+    return `${parts[0]}/${parts[1]}`;
+  }
+  return trimmed;
+}
+
 export async function resolveLiveYouTubeVideoID(raw: string): Promise<string | null> {
   const url = liveResolutionURL(raw);
   if (!url) {
@@ -471,7 +485,12 @@ function liveResolutionURL(raw: string): string | null {
   } catch {
     // Plain handles are handled below.
   }
-  const handle = trimmed.replace(/^@+/, '');
+  const path = youtubeChannelPath(trimmed);
+  const [kind, id] = path.split('/');
+  if (id && ['channel', 'c', 'user'].includes(kind)) {
+    return `https://www.youtube.com/${kind}/${encodeURIComponent(id)}/live`;
+  }
+  const handle = path.replace(/^@+/, '');
   return handle ? `https://www.youtube.com/@${encodeURIComponent(handle)}/live` : null;
 }
 

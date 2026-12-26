@@ -77,8 +77,12 @@ export function parseStreamURL(raw: string): {platform: PlatformId; channel: str
       if (['live', 'embed', 'shorts'].includes(parts[0]) && parts[1]) {
         return {platform: 'youtube', channel: parts[1]};
       }
-      if (parts[0]?.startsWith('@') || ['channel', 'c', 'user'].includes(parts[0])) {
-        return {platform: 'youtube', channel: parts.join('/')};
+      // /@handle/live や /channel/UC…/featured のタブ部分まで含めると、解決用の URL が壊れる。
+      if (parts[0]?.startsWith('@')) {
+        return {platform: 'youtube', channel: parts[0]};
+      }
+      if (['channel', 'c', 'user'].includes(parts[0]) && parts[1]) {
+        return {platform: 'youtube', channel: `${parts[0]}/${parts[1]}`};
       }
     }
     if (host === 'youtu.be' && parts[0]) {
