@@ -883,10 +883,13 @@ function startTwitCastingChat(stream: StreamItem, emit: Emit, status: Status): C
       }
       socket = new WebSocket(wsURL);
       socket.onopen = () => {
-        failures = 0;
         status('ツイキャスコメント接続済み');
       };
-      socket.onmessage = event => handleTwitCastingMessage(String(event.data ?? ''), emit);
+      socket.onmessage = event => {
+        // 開いてすぐ閉じる接続でも待ち時間を延ばし続けるよう、実際に受け取れてから失敗回数を戻す
+        failures = 0;
+        handleTwitCastingMessage(String(event.data ?? ''), emit);
+      };
       socket.onclose = () => {
         if (!stopped) {
           retry();

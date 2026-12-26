@@ -5,6 +5,7 @@ type Handler = ((event?: any) => void) | null;
 
 class FakeSocket {
   static instances: FakeSocket[] = [];
+  static openBeforeClose = false;
   static autoClose = false;
   onopen: Handler = null;
   onmessage: Handler = null;
@@ -16,7 +17,12 @@ class FakeSocket {
     FakeSocket.instances.push(this);
     if (FakeSocket.autoClose) {
       // Server accepts the TCP/TLS connection and closes it straight away.
-      setTimeout(() => this.serverClose(), 0);
+      setTimeout(() => {
+        if (FakeSocket.openBeforeClose) {
+          this.onopen?.({});
+        }
+        this.serverClose();
+      }, 0);
     }
   }
   send(data: string) {
@@ -56,6 +62,7 @@ describe('chat reconnect loops back off instead of hammering a dead endpoint', (
     jest.useFakeTimers();
     FakeSocket.instances = [];
     FakeSocket.autoClose = false;
+    FakeSocket.openBeforeClose = false;
     (globalThis as any).WebSocket = FakeSocket;
   });
 
@@ -85,6 +92,20 @@ describe('chat reconnect loops back off instead of hammering a dead endpoint', (
     client.stop();
     // Each attempt fetches streamserver.php and then the whole watch page HTML.
     expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(40);
+  });
+
+  it('TwitCasting: sockets that open and close at once still back off', async () => {
+    FakeSocket.autoClose = true;
+    FakeSocket.openBeforeClose = true;
+    globalThis.fetch = jest.fn(async (url: string) => ({
+      json: async () => (String(url).includes('streamserver') ? {movie: {id: '123'}} : {url: 'wss://example.test/ws'}),
+      text: async () => '',
+    })) as any;
+    const client = startChatClient(stream('twitcasting', 'someone'), settings, () => undefined, () => undefined);
+    await advance(tenMinutes);
+    client.stop();
+    // Fixed 5s retry = ~120 sockets in 10 minutes.
+    expect(FakeSocket.instances.length).toBeLessThanOrEqual(20);
   });
 
   it('Twitch: a socket that keeps closing is not reopened every 3s forever', async () => {
