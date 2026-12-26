@@ -40,3 +40,13 @@ describe('YouTube channel URLs', () => {
     expect(requested[0]).toBe('https://www.youtube.com/@LofiGirl/live');
   });
 });
+
+describe('liveResolutionURL (コメント送信でも使う)', () => {
+  it('channel/UC… を @ のハンドルにしない', () => {
+    const {liveResolutionURL} = require('../playback');
+    expect(liveResolutionURL('channel/UCabcdefghijklmnopqrstuv')).toBe(
+      'https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv/live',
+    );
+    expect(liveResolutionURL('@LofiGirl/live')).toBe('https://www.youtube.com/@LofiGirl/live');
+  });
+});

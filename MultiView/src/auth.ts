@@ -1,5 +1,5 @@
 import {Linking} from 'react-native';
-import {cleanChannel, desktopUserAgent, mobileUserAgent, youtubeVideoId} from './playback';
+import {cleanChannel, desktopUserAgent, liveResolutionURL, mobileUserAgent, youtubeVideoId} from './playback';
 import {secureRandomString} from './secureRandom';
 import type {StreamItem} from './types';
 
@@ -974,7 +974,8 @@ async function resolveYouTubeVideoID(raw: string): Promise<string | null> {
   const trimmed = raw.trim();
   const target = trimmed.includes('youtube.com') || trimmed.includes('youtu.be')
     ? trimmed
-    : `https://www.youtube.com/${trimmed.startsWith('@') ? trimmed : `@${trimmed}`}/live`;
+    : // channel/UC… などのチャンネルの形も、再生側と同じ URL にする（@channel%2F… にしない）
+      liveResolutionURL(trimmed) ?? `https://www.youtube.com/${trimmed.startsWith('@') ? trimmed : `@${trimmed}`}/live`;
   const response = await fetch(target, {
     headers: {'User-Agent': desktopUserAgent, 'Accept-Language': 'ja-JP,ja;q=0.9,en-US;q=0.7,en;q=0.6'},
   });

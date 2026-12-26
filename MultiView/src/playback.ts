@@ -471,7 +471,7 @@ export async function resolveLiveYouTubeVideoID(raw: string): Promise<string | n
   return null;
 }
 
-function liveResolutionURL(raw: string): string | null {
+export function liveResolutionURL(raw: string): string | null {
   const trimmed = raw.trim();
   try {
     const url = new URL(trimmed);
