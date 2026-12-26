@@ -18,6 +18,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
@@ -60,6 +61,39 @@ internal class LiveLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy() {
   private companion object {
     const val CONNECTIVITY_RETRY_COUNT = 10
   }
+}
+
+// 再生 URL のホストから、Cookie を送ってよい「同じサイト」の範囲を求める。
+// 例: delivery.example.jp → example.jp、a.b.example.co.jp → example.co.jp。
+internal fun cookieSiteDomain(host: String): String {
+  val labels = host.lowercase().trimEnd('.').split('.').filter { it.isNotEmpty() }
+  if (labels.size <= 2) {
+    return labels.joinToString(".")
+  }
+  val secondLevelLabels = setOf("co", "ne", "or", "ac", "go", "gr", "ed", "lg", "com", "net", "org", "gov", "edu")
+  val takeCount = if (labels.last().length == 2 && labels[labels.size - 2] in secondLevelLabels) 3 else 2
+  return labels.takeLast(takeCount).joinToString(".")
+}
+
+// JS から渡された Cookie(視聴ページの document.cookie)を、この取得先に付けてよいか。
+// HLS のプレイリストは別ホストの URL を含められるため、再生 URL と同じサイトで、
+// 平文の http へ落ちない取得先にだけ付ける。
+internal fun shouldSendExplicitCookie(
+  requestScheme: String?,
+  requestHost: String?,
+  originScheme: String?,
+  originHost: String?,
+): Boolean {
+  if (requestHost.isNullOrBlank() || originHost.isNullOrBlank()) {
+    return false
+  }
+  val scheme = requestScheme?.lowercase()
+  if (scheme != "https" && scheme != originScheme?.lowercase()) {
+    return false
+  }
+  val site = cookieSiteDomain(originHost)
+  val host = requestHost.lowercase().trimEnd('.')
+  return host == site || host.endsWith(".$site")
 }
 
 internal fun mergeCookieHeaders(explicitHeader: String?, fallbackHeader: String?): String? {
@@ -598,18 +632,28 @@ class NativeHlsPlayerView(context: Context) : FrameLayout(context), LifecycleEve
       ?.takeIf { it.isNotBlank() }
     requestHeaders.keys.filter { it.equals("Cookie", ignoreCase = true) }.toList()
       .forEach { requestHeaders.remove(it) }
-    val webCookie = try {
-      android.webkit.CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }
-    } catch (_: Throwable) {
-      null
-    }
-    mergeCookieHeaders(explicitCookie, webCookie)?.let {
-      requestHeaders["Cookie"] = it
-    }
-    val dataSourceFactory = DefaultHttpDataSource.Factory()
+    val originUri = Uri.parse(url)
+    val httpDataSourceFactory = DefaultHttpDataSource.Factory()
       .setAllowCrossProtocolRedirects(true)
       .setUserAgent(headers["User-Agent"] ?: DEFAULT_USER_AGENT)
       .setDefaultRequestProperties(requestHeaders)
+    // Cookie は取得のたびに、その取得先の URL に合わせて付け直す。以前は再生 URL 用の
+    // Cookie を全リクエスト共通のヘッダーにしていたため、プレイリストが指す別ホストにも
+    // ログイン Cookie が送られていた。
+    val dataSourceFactory = ResolvingDataSource.Factory(httpDataSourceFactory) { dataSpec ->
+      val requestUri = dataSpec.uri
+      val scopedExplicitCookie = explicitCookie?.takeIf {
+        shouldSendExplicitCookie(requestUri.scheme, requestUri.host, originUri.scheme, originUri.host)
+      }
+      // CookieManager は URL ごとに、その URL に送ってよい Cookie だけを返す。
+      val webCookie = try {
+        android.webkit.CookieManager.getInstance().getCookie(requestUri.toString())?.takeIf { it.isNotBlank() }
+      } catch (_: Throwable) {
+        null
+      }
+      val cookieHeader = mergeCookieHeaders(scopedExplicitCookie, webCookie)
+      if (cookieHeader == null) dataSpec else dataSpec.withAdditionalHeaders(mapOf("Cookie" to cookieHeader))
+    }
     val mediaItem = MediaItem.Builder()
       .setUri(Uri.parse(url))
       .setLiveConfiguration(
