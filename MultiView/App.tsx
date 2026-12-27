@@ -64,6 +64,7 @@ import {appSafeAreaEdges} from './src/layout';
 import {orderedPlatforms, platformIds, platformInfo} from './src/platforms';
 import {defaultDanmakuSpeed} from './src/danmakuEngine';
 import {readSecureAuthItem, writeSecureAuthItem} from './src/secureAuthStorage';
+import {readPersistedItem, type PersistedRead} from './src/persistedRead';
 import {useAutoHidingChrome} from './src/useAutoHidingChrome';
 import {TabButton} from './src/components/TabButton';
 import {VolumeOverlay} from './src/components/VolumeOverlay';
@@ -206,6 +207,8 @@ export default function App() {
   const authRef = useRef(auth);
   const authWriteChainRef = useRef<Promise<void>>(Promise.resolve());
   const authStorageReadFailedRef = useRef(false);
+  // 起動時に読めなかった保存キー。この起動中は書き込まず、保存済みの一覧/設定を空や旧データで上書きしない。
+  const unreadableKeysRef = useRef(new Set<string>());
   const pendingOAuthRef = useRef(pendingOAuth);
   const pendingHandoffURLRef = useRef<string | null>(null);
   const pendingOAuthURLRef = useRef<string | null>(null);
@@ -306,14 +309,18 @@ export default function App() {
   useEffect(() => {
     let mounted = true;
     const readItem = (key: string) => AsyncStorage.getItem(key).catch(() => null);
-    const readCurrentOrLegacy = async (key: string, legacyKey: string) => {
-      const current = await readItem(key);
-      return current ?? readItem(legacyKey);
-    };
+    const readGuarded = (key: string, legacyKey?: string) =>
+      readPersistedItem(AsyncStorage, key, legacyKey).then((read: PersistedRead) => {
+        if (!read.ok) {
+          unreadableKeysRef.current.add(key);
+          return null;
+        }
+        return read.value;
+      });
     Promise.all([
-      readCurrentOrLegacy(STREAMS_KEY, LEGACY_STREAMS_KEY),
-      readCurrentOrLegacy(SETTINGS_KEY, LEGACY_SETTINGS_KEY),
-      readItem(VOLUMES_KEY),
+      readGuarded(STREAMS_KEY, LEGACY_STREAMS_KEY),
+      readGuarded(SETTINGS_KEY, LEGACY_SETTINGS_KEY),
+      readGuarded(VOLUMES_KEY),
       readStoredAuthWithRetry(() => readSecureAuthItem(AUTH_STORAGE_KEY)),
       readItem(PENDING_OAUTH_STORAGE_KEY),
       readItem(PENDING_DEVICE_OAUTH_STORAGE_KEY),
@@ -376,6 +383,12 @@ export default function App() {
           const restoredDevice = sanitizePendingDeviceOAuth(parsed);
           setPendingDeviceOAuth(restoredDevice);
         });
+        if (unreadableKeysRef.current.size > 0) {
+          Alert.alert(
+            '保存データの読み込み失敗',
+            '視聴タブまたは設定を読み込めませんでした。保存済みのデータを上書きしないよう、この起動中の変更は保存しません。アプリを再起動すると再読み込みします。',
+          );
+        }
         if (hadInvalidData) {
           Alert.alert('一部データの読み込み失敗', '破損した保存項目だけを初期化し、他の設定と認証情報は保持しました。');
         }
@@ -390,19 +403,19 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (hydrated) {
+    if (hydrated && !unreadableKeysRef.current.has(STREAMS_KEY)) {
       AsyncStorage.setItem(STREAMS_KEY, JSON.stringify(streams)).catch(() => undefined);
     }
   }, [hydrated, streams]);
 
   useEffect(() => {
-    if (hydrated) {
+    if (hydrated && !unreadableKeysRef.current.has(SETTINGS_KEY)) {
       AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)).catch(() => undefined);
     }
   }, [hydrated, settings]);
 
   useEffect(() => {
-    if (!hydrated) {
+    if (!hydrated || unreadableKeysRef.current.has(VOLUMES_KEY)) {
       return;
     }
     // 音量はドラッグ中に連続更新される。move毎にディスクへ書かず、落ち着いてから
