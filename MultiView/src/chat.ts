@@ -187,15 +187,20 @@ function handleTwitchMessage(text: string, platform: PlatformId, emit: Emit, cha
         line = line.slice(split + 1);
       }
     }
-    const isPrivmsg = line.includes(' PRIVMSG ');
-    const isUserNotice = line.includes(' USERNOTICE ');
+    // コマンドは本文より前の語で判定する。部分一致だと、本文に ' USERNOTICE ' と書いた
+    // 普通のコメントまで通知として扱ってしまう。
+    const command = twitchIRCCommand(line);
+    const isPrivmsg = command === 'PRIVMSG';
+    const isUserNotice = command === 'USERNOTICE';
     if (!isPrivmsg && !isUserNotice) {
       return;
     }
     const bodyMarker = line.indexOf(' :');
     const message = bodyMarker >= 0 ? line.slice(bodyMarker + 2) : '';
     if (isUserNotice) {
-      const raidTarget = twitchRaidTarget(tags, message);
+      // USERNOTICE の本文は送った人が書いた文(再サブのメッセージなど)。配信者か
+      // モデレーター以外の本文からはレイド先を拾わない(タグのレイド先は従来どおり)。
+      const raidTarget = twitchRaidTarget(tags, isTwitchBroadcasterOrModerator(tags) ? message : '');
       if (raidTarget) {
         reportRaid('twitch', raidTarget, channel);
       }
@@ -217,6 +222,18 @@ function handleTwitchMessage(text: string, platform: PlatformId, emit: Emit, cha
       superInfo,
     ));
   });
+}
+
+function twitchIRCCommand(line: string): string {
+  const words = line.split(' ');
+  return (line.startsWith(':') ? words[1] : words[0]) ?? '';
+}
+
+function isTwitchBroadcasterOrModerator(tags: Record<string, string>): boolean {
+  if (tags.mod === '1') {
+    return true;
+  }
+  return (tags.badges ?? '').split(',').some(badge => /^(?:broadcaster|moderator)\//.test(badge));
 }
 
 function startKickChat(stream: StreamItem, emit: Emit, status: Status): ChatClient {
