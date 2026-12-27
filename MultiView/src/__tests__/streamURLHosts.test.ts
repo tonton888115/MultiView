@@ -45,3 +45,22 @@ describe('YouTube host checks', () => {
     expect(parseStreamURL('https://sp.live.nicovideo.jp/watch/lv123')).toEqual({platform: 'niconico', channel: 'lv123'});
   });
 });
+
+describe('URLs pasted without https://', () => {
+  it('reads the platform and channel from a pasted host/path', () => {
+    expect(parseStreamURL('twitch.tv/xqc')).toEqual({platform: 'twitch', channel: 'xqc'});
+    expect(parseStreamURL('www.twitch.tv/popout/xqc/chat')).toEqual({platform: 'twitch', channel: 'xqc'});
+    expect(parseStreamURL('kick.com/xqc')).toEqual({platform: 'kick', channel: 'xqc'});
+    expect(parseStreamURL('youtube.com/@LofiGirl/live')).toEqual({platform: 'youtube', channel: '@LofiGirl'});
+    expect(parseStreamURL('m.youtube.com/watch?v=dQw4w9WgXcQ')).toEqual({platform: 'youtube', channel: 'dQw4w9WgXcQ'});
+    expect(parseStreamURL('youtu.be/dQw4w9WgXcQ')).toEqual({platform: 'youtube', channel: 'dQw4w9WgXcQ'});
+    expect(parseStreamURL('twitcasting.tv/caster')).toEqual({platform: 'twitcasting', channel: 'caster'});
+    expect(parseStreamURL(' live.nicovideo.jp/watch/lv123 ')).toEqual({platform: 'niconico', channel: 'lv123'});
+  });
+
+  it('still treats plain channel names and handles as non-URLs', () => {
+    expect(parseStreamURL('xqc')).toBeNull();
+    expect(parseStreamURL('@LofiGirl')).toBeNull();
+    expect(parseStreamURL('channel/UCSJ4gkVC6NrvII8umztf0Ow')).toBeNull();
+  });
+});

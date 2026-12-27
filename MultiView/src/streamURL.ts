@@ -55,9 +55,14 @@ function isNiconicoLiveHost(host: string): boolean {
   return host === 'live.nicovideo.jp' || host.endsWith('.live.nicovideo.jp');
 }
 
+// 'twitch.tv/xqc' のように https:// なしで貼られた URL。そのままだとチャンネル名として
+// 'twitch.tv/xqc' が保存され、コメント接続や視聴者数が 'twitch.tv' を相手にしてしまう。
+const schemelessStreamHost = /^(?:(?:www|m|sp)\.)?(?:twitch\.tv|kick\.com|youtube\.com|youtu\.be|live\.nicovideo\.jp|twitcasting\.tv)\//i;
+
 export function parseStreamURL(raw: string): {platform: PlatformId; channel: string} | null {
   try {
-    const url = new URL(raw);
+    const trimmed = raw.trim();
+    const url = new URL(schemelessStreamHost.test(trimmed) ? `https://${trimmed}` : trimmed);
     const host = stripWww(url.hostname);
     const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
 
