@@ -1,5 +1,6 @@
 import {AppSettings, NetworkType, PlaybackQuality, PlaybackSource, PlatformId, StreamItem} from './types';
 import {fetchWithTimeout} from './network';
+import {isYouTubeHost} from './streamURL';
 
 export const mobileUserAgent =
   'Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36';
@@ -403,10 +404,10 @@ export function youtubeVideoId(raw: string): string | null {
       return parts[0];
     }
     const v = url.searchParams.get('v');
-    if (host.includes('youtube.com') && v && /^[A-Za-z0-9_-]{11}$/.test(v)) {
+    if (isYouTubeHost(host) && v && /^[A-Za-z0-9_-]{11}$/.test(v)) {
       return v;
     }
-    if (host.includes('youtube.com') && ['live', 'embed', 'shorts'].includes(parts[0]) && /^[A-Za-z0-9_-]{11}$/.test(parts[1] ?? '')) {
+    if (isYouTubeHost(host) && ['live', 'embed', 'shorts'].includes(parts[0]) && /^[A-Za-z0-9_-]{11}$/.test(parts[1] ?? '')) {
       return parts[1];
     }
   } catch {
@@ -475,12 +476,16 @@ export function liveResolutionURL(raw: string): string | null {
   const trimmed = raw.trim();
   try {
     const url = new URL(trimmed);
-    if (url.hostname.toLowerCase().includes('youtube.com')) {
+    if (isYouTubeHost(url.hostname)) {
       const parts = url.pathname.split('/').filter(Boolean);
       if (parts[0]?.startsWith('@')) {
         return `https://www.youtube.com/${parts[0]}/live`;
       }
       return trimmed;
+    }
+    // YouTube 以外のサイトの URL を、ライブ動画の解決のために取りに行かない。
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      return null;
     }
   } catch {
     // Plain handles are handled below.

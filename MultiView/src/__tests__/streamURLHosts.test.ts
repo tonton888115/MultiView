@@ -1,0 +1,47 @@
+import {parseStreamURL} from '../streamURL';
+import {liveResolutionURL, youtubeVideoId} from '../playback';
+
+describe('Twitch popout / moderator / embed URLs', () => {
+  it('takes the channel after the popout, moderator or embed path', () => {
+    expect(parseStreamURL('https://www.twitch.tv/popout/xqc/chat?popout=')).toEqual({platform: 'twitch', channel: 'xqc'});
+    expect(parseStreamURL('https://www.twitch.tv/moderator/shroud')).toEqual({platform: 'twitch', channel: 'shroud'});
+    expect(parseStreamURL('https://www.twitch.tv/embed/lirik/chat?parent=example.com')).toEqual({platform: 'twitch', channel: 'lirik'});
+  });
+
+  it('does not add a stream named "popout" or "moderator" when no channel follows', () => {
+    expect(parseStreamURL('https://www.twitch.tv/popout')).toBeNull();
+    expect(parseStreamURL('https://www.twitch.tv/moderator/')).toBeNull();
+  });
+
+  it('keeps ordinary channel URLs', () => {
+    expect(parseStreamURL('https://www.twitch.tv/xqc')).toEqual({platform: 'twitch', channel: 'xqc'});
+    expect(parseStreamURL('https://m.twitch.tv/xqc/home')).toEqual({platform: 'twitch', channel: 'xqc'});
+  });
+});
+
+describe('YouTube host checks', () => {
+  it('rejects hosts that only contain "youtube.com"', () => {
+    expect(parseStreamURL('https://notyoutube.com/watch?v=dQw4w9WgXcQ')).toBeNull();
+    expect(parseStreamURL('https://youtube.com.example.net/@LofiGirl')).toBeNull();
+    expect(youtubeVideoId('https://notyoutube.com/watch?v=dQw4w9WgXcQ')).toBeNull();
+    expect(youtubeVideoId('https://youtube.com.example.net/live/dQw4w9WgXcQ')).toBeNull();
+  });
+
+  it('does not send a non-YouTube URL to the live resolution request as-is', () => {
+    expect(liveResolutionURL('https://notyoutube.com/c/LofiGirl')).toBeNull();
+  });
+
+  it('keeps youtube.com and its subdomains', () => {
+    expect(parseStreamURL('https://m.youtube.com/watch?v=dQw4w9WgXcQ')).toEqual({platform: 'youtube', channel: 'dQw4w9WgXcQ'});
+    expect(parseStreamURL('https://youtube.com/@LofiGirl')).toEqual({platform: 'youtube', channel: '@LofiGirl'});
+    expect(parseStreamURL('https://music.youtube.com/watch?v=dQw4w9WgXcQ')).toEqual({platform: 'youtube', channel: 'dQw4w9WgXcQ'});
+    expect(youtubeVideoId('https://m.youtube.com/live/dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ');
+    expect(youtubeVideoId('dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ');
+    expect(liveResolutionURL('https://m.youtube.com/@LofiGirl/streams')).toBe('https://www.youtube.com/@LofiGirl/live');
+  });
+
+  it('rejects niconico look-alike hosts but keeps the mobile host', () => {
+    expect(parseStreamURL('https://notlive.nicovideo.jp.example.net/watch/lv123')).toBeNull();
+    expect(parseStreamURL('https://sp.live.nicovideo.jp/watch/lv123')).toEqual({platform: 'niconico', channel: 'lv123'});
+  });
+});

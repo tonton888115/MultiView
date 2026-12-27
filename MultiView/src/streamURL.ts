@@ -38,8 +38,21 @@ const twitchNonStreamPaths = new Set([
   'store',
 ]);
 
+// popout/NAME/chat や moderator/NAME のように、チャンネル名が2番目に来るパス。
+const twitchChannelSecondPaths = new Set(['popout', 'moderator', 'embed']);
+
 function stripWww(host: string): string {
   return host.replace(/^www\./, '').toLowerCase();
+}
+
+// 'notyoutube.com' や 'youtube.com.example.net' を YouTube と見なさないよう、部分一致にしない。
+export function isYouTubeHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === 'youtube.com' || host.endsWith('.youtube.com');
+}
+
+function isNiconicoLiveHost(host: string): boolean {
+  return host === 'live.nicovideo.jp' || host.endsWith('.live.nicovideo.jp');
 }
 
 export function parseStreamURL(raw: string): {platform: PlatformId; channel: string} | null {
@@ -66,10 +79,13 @@ export function parseStreamURL(raw: string): {platform: PlatformId; channel: str
     if (host === 'kick.com' && parts[0] && !kickNonStreamPaths.has(parts[0])) {
       return {platform: 'kick', channel: parts[0]};
     }
+    if ((host === 'twitch.tv' || host === 'm.twitch.tv') && parts[0] && twitchChannelSecondPaths.has(parts[0].toLowerCase())) {
+      return parts[1] ? {platform: 'twitch', channel: parts[1]} : null;
+    }
     if ((host === 'twitch.tv' || host === 'm.twitch.tv') && parts[0] && !twitchNonStreamPaths.has(parts[0])) {
       return {platform: 'twitch', channel: parts[0]};
     }
-    if (host.includes('youtube.com')) {
+    if (isYouTubeHost(host)) {
       const videoId = url.searchParams.get('v');
       if (videoId) {
         return {platform: 'youtube', channel: videoId};
@@ -88,7 +104,7 @@ export function parseStreamURL(raw: string): {platform: PlatformId; channel: str
     if (host === 'youtu.be' && parts[0]) {
       return {platform: 'youtube', channel: parts[0]};
     }
-    if (host.includes('live.nicovideo.jp') && parts[0] === 'watch' && parts[1]) {
+    if (isNiconicoLiveHost(host) && parts[0] === 'watch' && parts[1]) {
       return {platform: 'niconico', channel: parts.slice(1).join('/')};
     }
     if (host === 'twitcasting.tv' && parts[0] && parts[0] !== 'search') {
