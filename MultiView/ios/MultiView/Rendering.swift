@@ -140,6 +140,8 @@ final class NativeDanmakuRenderer {
   private static let imageCache: NSCache<NSURL, UIImage> = {
     let cache = NSCache<NSURL, UIImage>()
     cache.countLimit = 240
+    // 件数だけでなく大きさ(デコード後のバイト数)でも上限をかける。
+    cache.totalCostLimit = 48 * 1024 * 1024
     return cache
   }()
   private static var stageStateKey: UInt8 = 0
@@ -177,7 +179,11 @@ final class NativeDanmakuRenderer {
     style.highlighted = style.highlighted || highlighted
     // PiP 中の配信なら PiP の映像にも同じコメントを流す(配置は PiP の窓の大きさで同じ規則で決まる)。
     PictureInPictureCoordinator.shared.mirrorDanmaku(tokens: tokens, from: root, settings: settings, style: style)
-    guard root.bounds.height > 0, root.bounds.width > 0 else { return laneCursor }
+    // 画面に出ていないタイル(他のタブ・拡大表示の下・アプリが背面)にはビューを作らない。
+    // 以前は背面でも 1 件ごとに UILabel を作ってアニメーションさせていた。PiP へは上で流している。
+    guard root.bounds.height > 0, root.bounds.width > 0,
+          root.window != nil,
+          UIApplication.shared.applicationState != .background else { return laneCursor }
 
     let metrics = DanmakuMetrics(
       stageSize: root.bounds.size,
@@ -316,41 +322,62 @@ final class NativeDanmakuRenderer {
 
   /// PiP 用: 共有キャッシュから絵文字画像を取り、無ければ読み込む(completion はメインスレッド)。
   static func fetchImage(_ url: URL, completion: @escaping (UIImage?) -> Void) {
-    let key = url as NSURL
-    if let cached = imageCache.object(forKey: key) {
-      completion(cached)
-      return
+    requestImage(url, completion: completion)
+  }
+
+  // 読み込み中の絵文字画像ごとの待ち手(メインスレッドだけで触る)。同じ絵文字が連投されても
+  // 1 回だけ取りに行ってデコードする(以前は届いたコメントの数だけ取りに行っていた)。
+  private static var inFlight: [NSURL: [(UIImage?) -> Void]] = [:]
+  /// 絵文字をデコードする最大の大きさ(px)。弾幕の絵文字は行の高さ×最大 2 倍で表示する。
+  private static let emojiMaxPixelSize = 192
+  private static let decodeQueue = DispatchQueue(label: "multiview.danmaku.emoji-decode", qos: .utility)
+
+  private static func requestImage(_ url: URL, completion: @escaping (UIImage?) -> Void) {
+    let deliver: () -> Void = {
+      let key = url as NSURL
+      if let cached = imageCache.object(forKey: key) {
+        completion(cached)
+        return
+      }
+      if inFlight[key] != nil {
+        inFlight[key]?.append(completion)
+        return
+      }
+      inFlight[key] = [completion]
+      URLSession.shared.dataTask(with: url) { data, _, _ in
+        decodeQueue.async {
+          let image = data.flatMap { NativeAnimatedImageDecoder.image(from: $0, maxPixelSize: emojiMaxPixelSize) }
+          DispatchQueue.main.async {
+            if let image {
+              imageCache.setObject(image, forKey: key, cost: imageCost(image))
+            }
+            let waiting = inFlight.removeValue(forKey: key) ?? []
+            waiting.forEach { $0(image) }
+          }
+        }
+      }.resume()
     }
-    URLSession.shared.dataTask(with: url) { data, _, _ in
-      let image = data.flatMap { NativeAnimatedImageDecoder.image(from: $0) }
-      if let image {
-        imageCache.setObject(image, forKey: key)
-      }
-      DispatchQueue.main.async {
-        completion(image)
-      }
-    }.resume()
+    if Thread.isMainThread {
+      deliver()
+    } else {
+      DispatchQueue.main.async(execute: deliver)
+    }
+  }
+
+  private static func imageCost(_ image: UIImage) -> Int {
+    let frames = max(1, image.images?.count ?? 1)
+    let side = image.size.width * image.scale * image.size.height * image.scale
+    return Int(side) * 4 * frames
   }
 
   private static func loadImage(_ url: URL, into imageView: UIImageView) {
-    let key = url as NSURL
-    if let cached = imageCache.object(forKey: key) {
-      imageView.image = cached
-      if cached.images?.isEmpty == false {
+    requestImage(url) { [weak imageView] image in
+      guard let imageView, let image else { return }
+      imageView.image = image
+      if image.images?.isEmpty == false {
         imageView.startAnimating()
       }
-      return
     }
-    URLSession.shared.dataTask(with: url) { data, _, _ in
-      guard let data, let image = NativeAnimatedImageDecoder.image(from: data) else { return }
-      imageCache.setObject(image, forKey: key)
-      DispatchQueue.main.async {
-        imageView.image = image
-        if image.images?.isEmpty == false {
-          imageView.startAnimating()
-        }
-      }
-    }.resume()
   }
 }
 
@@ -479,8 +506,13 @@ enum NativeGiftEffectStyle: CaseIterable {
 final class NativeGiftSoundMixer: NSObject, AVAudioPlayerDelegate {
   static let shared = NativeGiftSoundMixer()
 
+  // soundCache は Twitch のチャット受信スレッド・ギフト画像の読み込みキュー・メインから同時に触られ、
+  // 辞書の同時書き込みで落ちることがあった。ロックで守る。
+  private let soundCacheLock = NSLock()
   private var soundCache: [NativeGiftEffectStyle: Data] = [:]
   private var activePlayers: [AVAudioPlayer] = []
+  // 大量ギフト(Twitch のまとめて贈るサブスク等)で同時に何十も鳴らさない。
+  private var lastPlayedAt = Date.distantPast
 
   func prewarm() {
     NativeGiftEffectStyle.allCases.forEach { style in
@@ -492,6 +524,9 @@ final class NativeGiftSoundMixer: NSObject, AVAudioPlayerDelegate {
     guard enabled, volume > 0 else { return }
     let data = soundData(for: style)
     DispatchQueue.main.async {
+      let now = Date()
+      guard now.timeIntervalSince(self.lastPlayedAt) >= 0.25 else { return }
+      self.lastPlayedAt = now
       do {
         let player = try AVAudioPlayer(data: data)
         player.delegate = self
@@ -513,6 +548,8 @@ final class NativeGiftSoundMixer: NSObject, AVAudioPlayerDelegate {
   }
 
   private func soundData(for style: NativeGiftEffectStyle) -> Data {
+    soundCacheLock.lock()
+    defer { soundCacheLock.unlock() }
     if let cached = soundCache[style] { return cached }
     let data = makeWavData(frequencies: style.soundFrequencies, duration: 0.62)
     soundCache[style] = data
@@ -784,8 +821,42 @@ final class NiconicoGiftEffectCache {
 }
 
 enum NativeAnimatedImageDecoder {
-  static func image(from data: Data) -> UIImage? {
-    animatedImage(from: data) ?? UIImage(data: data)
+  /// maxPixelSize を渡すと、長辺をその大きさまで縮めて、その場で(呼んだスレッドで)デコードする。
+  /// 弾幕の絵文字は数十 pt でしか表示しないので、元の大きさ(スタンプは数百 px)のまま全フレームを
+  /// 持つと、メモリと表示時のメインスレッドでのデコードが重い。
+  static func image(from data: Data, maxPixelSize: Int? = nil) -> UIImage? {
+    if let maxPixelSize {
+      return downsampledImage(from: data, maxPixelSize: maxPixelSize) ?? UIImage(data: data)
+    }
+    return animatedImage(from: data) ?? UIImage(data: data)
+  }
+
+  // アニメーションは 1 コマ目からこの枚数まで(それ以上は弾幕の表示時間に見切れる)。
+  private static let maxDownsampledFrames = 60
+
+  private static func downsampledImage(from data: Data, maxPixelSize: Int) -> UIImage? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    let count = CGImageSourceGetCount(source)
+    guard count > 0 else { return nil }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+    ]
+    if count == 1 {
+      return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+    }
+    var images: [UIImage] = []
+    var duration: TimeInterval = 0
+    for index in 0..<min(count, maxDownsampledFrames) {
+      guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else { continue }
+      images.append(UIImage(cgImage: cgImage))
+      duration += frameDuration(at: index, source: source)
+    }
+    guard !images.isEmpty else { return nil }
+    if images.count == 1 { return images[0] }
+    return UIImage.animatedImage(with: images, duration: max(duration, Double(images.count) * 0.08))
   }
 
   private static func animatedImage(from data: Data) -> UIImage? {

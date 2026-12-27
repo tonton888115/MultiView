@@ -54,7 +54,7 @@ Steps:
 
 Comment posting and YouTube danmaku require service-specific login or OAuth configuration. Currently, OAuth Client IDs / Client Secrets are not bundled in the app. Users enter their own Client IDs in Settings.
 
-Tokens are stored in the iOS Keychain. Services that require web login use cookies from the in-app WebView.
+Tokens and the Kick Client Secret are stored in the Keychain on iOS and encrypted with an Android Keystore key on Android (values saved in plain text by older versions are migrated the first time they are read). Services that require web login use cookies from the in-app WebView.
 
 ## Security / Publishing
 
@@ -69,4 +69,17 @@ The current project is designed for sideload distribution. App Store submission 
 
 ## Development
 
-The app is implemented as native UIKit code under `MultiView/ios/MultiView/*.swift`. Build configuration lives in `codemagic.yaml` and `tools/`.
+The iOS app is implemented as native UIKit code under `MultiView/ios/MultiView/*.swift`. Build configuration lives in `codemagic.yaml`, `.github/workflows/ios-ipa.yml` and `tools/`.
+
+The Android app is React Native (`MultiView/App.tsx`, `MultiView/src/`) with Kotlin native modules (`MultiView/android/`). It needs JDK 17 and the Android SDK.
+
+```sh
+cd MultiView
+npm ci
+npx tsc --noEmit && npx jest
+cd android && ./gradlew assembleDebug
+```
+
+On Windows, `tools/android-zfold7.ps1` works around long-path limits, then builds and installs.
+
+Release builds are signed with your own key when `MULTIVIEW_UPLOAD_STORE_FILE` / `MULTIVIEW_UPLOAD_STORE_PASSWORD` / `MULTIVIEW_UPLOAD_KEY_ALIAS` / `MULTIVIEW_UPLOAD_KEY_PASSWORD` are set in `~/.gradle/gradle.properties` or the environment. Otherwise they are signed with React Native's public debug key (anyone can build an APK with the same signature, so do not distribute those).

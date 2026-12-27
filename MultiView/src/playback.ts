@@ -1,5 +1,6 @@
 import {AppSettings, NetworkType, PlaybackQuality, PlaybackSource, PlatformId, StreamItem} from './types';
 import {fetchWithTimeout} from './network';
+import {isYouTubeHost} from './streamURL';
 
 export const mobileUserAgent =
   'Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36';
@@ -64,8 +65,8 @@ export function webStreamURL(stream: StreamItem): string {
       if (id) {
         return `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
       }
-      const path = channel.startsWith('@') || channel.includes('/') ? channel : `@${channel}`;
-      return `https://m.youtube.com/${path.replace(/^\/+/, '')}/live`;
+      const path = youtubeChannelPath(channel);
+      return `https://m.youtube.com/${path.includes('/') || path.startsWith('@') ? path : `@${path}`}/live`;
     }
     case 'niconico':
       return `https://live.nicovideo.jp/watch/${encodeURIComponent(channel)}`;
@@ -295,7 +296,7 @@ async function resolveTwitcasting(stream: StreamItem): Promise<PlaybackSource> {
   const channel = cleanChannel(stream.channel);
   const target = encodeURIComponent(channel);
   const url = `https://twitcasting.tv/streamserver.php?target=${target}&mode=client&player=pc_web`;
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: {
       Accept: 'application/json, text/plain, */*',
       'Accept-Language': 'ja-JP,ja;q=0.9,en-US;q=0.7,en;q=0.6',
@@ -304,7 +305,7 @@ async function resolveTwitcasting(stream: StreamItem): Promise<PlaybackSource> {
       Origin: 'https://twitcasting.tv',
       'X-Requested-With': 'XMLHttpRequest',
     },
-  });
+  }, 15000);
   if (!response.ok) {
     throw new Error(`ツイキャス HTTP ${response.status}`);
   }
@@ -403,16 +404,30 @@ export function youtubeVideoId(raw: string): string | null {
       return parts[0];
     }
     const v = url.searchParams.get('v');
-    if (host.includes('youtube.com') && v && /^[A-Za-z0-9_-]{11}$/.test(v)) {
+    if (isYouTubeHost(host) && v && /^[A-Za-z0-9_-]{11}$/.test(v)) {
       return v;
     }
-    if (host.includes('youtube.com') && ['live', 'embed', 'shorts'].includes(parts[0]) && /^[A-Za-z0-9_-]{11}$/.test(parts[1] ?? '')) {
+    if (isYouTubeHost(host) && ['live', 'embed', 'shorts'].includes(parts[0]) && /^[A-Za-z0-9_-]{11}$/.test(parts[1] ?? '')) {
       return parts[1];
     }
   } catch {
     return null;
   }
   return null;
+}
+
+// '@handle/live' や 'channel/UC…/featured' のようにタブ部分まで入った値(以前の URL 解析で
+// 保存されたものを含む)から、チャンネル部分('@handle' / 'channel/UC…' / 'c/名前' / 'user/名前')を取り出す。
+export function youtubeChannelPath(raw: string): string {
+  const trimmed = raw.trim();
+  const parts = trimmed.replace(/^\/+/, '').split(/[/?#]/).filter(Boolean);
+  if (parts[0]?.startsWith('@')) {
+    return parts[0].replace(/^@+/, '@');
+  }
+  if (['channel', 'c', 'user'].includes(parts[0] ?? '') && parts[1]) {
+    return `${parts[0]}/${parts[1]}`;
+  }
+  return trimmed;
 }
 
 export async function resolveLiveYouTubeVideoID(raw: string): Promise<string | null> {
@@ -457,21 +472,30 @@ export async function resolveLiveYouTubeVideoID(raw: string): Promise<string | n
   return null;
 }
 
-function liveResolutionURL(raw: string): string | null {
+export function liveResolutionURL(raw: string): string | null {
   const trimmed = raw.trim();
   try {
     const url = new URL(trimmed);
-    if (url.hostname.toLowerCase().includes('youtube.com')) {
+    if (isYouTubeHost(url.hostname)) {
       const parts = url.pathname.split('/').filter(Boolean);
       if (parts[0]?.startsWith('@')) {
         return `https://www.youtube.com/${parts[0]}/live`;
       }
       return trimmed;
     }
+    // YouTube 以外のサイトの URL を、ライブ動画の解決のために取りに行かない。
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      return null;
+    }
   } catch {
     // Plain handles are handled below.
   }
-  const handle = trimmed.replace(/^@+/, '');
+  const path = youtubeChannelPath(trimmed);
+  const [kind, id] = path.split('/');
+  if (id && ['channel', 'c', 'user'].includes(kind)) {
+    return `https://www.youtube.com/${kind}/${encodeURIComponent(id)}/live`;
+  }
+  const handle = path.replace(/^@+/, '');
   return handle ? `https://www.youtube.com/@${encodeURIComponent(handle)}/live` : null;
 }
 

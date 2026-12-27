@@ -2,6 +2,7 @@ import type {StreamItem} from './types';
 import {fetchWithTimeout} from './network';
 import {
   desktopUserAgent,
+  liveResolutionURL,
   mobileUserAgent,
   resolveLiveYouTubeVideoID,
   webStreamURL,
@@ -31,9 +32,9 @@ export async function fetchViewerCount(stream: StreamItem): Promise<number | nul
 
 async function fetchKickViewerCount(rawChannel: string): Promise<number | null> {
   const channel = rawChannel.trim().replace(/^@+/, '').split(/[/?#\s]/)[0];
-  const response = await fetch(`https://kick.com/api/v2/channels/${encodeURIComponent(channel)}`, {
+  const response = await fetchWithTimeout(`https://kick.com/api/v2/channels/${encodeURIComponent(channel)}`, {
     headers: {'User-Agent': desktopUserAgent, Accept: 'application/json'},
-  });
+  }, 10000);
   const json = await response.json();
   return json?.livestream
     ? numberFromKeys(json.livestream, ['viewer_count', 'viewerCount', 'viewers', 'viewersCount', 'currentViewers'])
@@ -42,7 +43,7 @@ async function fetchKickViewerCount(rawChannel: string): Promise<number | null> 
 
 async function fetchTwitchViewerCount(rawChannel: string): Promise<number | null> {
   const channel = rawChannel.trim().replace(/^[@#]+/, '').split(/[/?#\s]/)[0].toLowerCase();
-  const response = await fetch('https://gql.twitch.tv/gql', {
+  const response = await fetchWithTimeout('https://gql.twitch.tv/gql', {
     method: 'POST',
     headers: {
       'Client-ID': 'kimne78kx3ncx6brgo4mv6wki5h1ko',
@@ -54,7 +55,7 @@ async function fetchTwitchViewerCount(rawChannel: string): Promise<number | null
       variables: {login: channel},
       query: 'query ViewerCount($login: String!) { user(login: $login) { stream { viewersCount } } }',
     }),
-  });
+  }, 10000);
   const json = await response.json();
   return toNumber(json?.data?.user?.stream?.viewersCount);
 }
@@ -183,10 +184,9 @@ function youtubeViewerURL(raw: string): string | null {
   if (id) {
     return `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
   }
-  if (value.startsWith('@')) {
-    return `https://www.youtube.com/${encodeURIComponent(value)}/live`;
-  }
-  return `https://www.youtube.com/@${encodeURIComponent(value.replace(/^@+/, ''))}/live`;
+  // channel/UC… や '@handle/live' を @ ハンドルとしてまとめてエンコードすると、
+  // '@channel%2FUC…' のような存在しないページになる。再生側と同じ URL を使う。
+  return liveResolutionURL(value);
 }
 
 function numberFromKeys(value: unknown, keys: string[]): number | null {

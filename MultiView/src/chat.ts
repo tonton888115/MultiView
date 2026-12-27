@@ -41,8 +41,39 @@ type YouTubeChatConfig = {
 const youtubeChatMinPollMs = 700;
 const youtubeChatMaxPollMs = 1600;
 const youtubeChatReconnectMs = 3500;
+// 公式チャット(隠し WebView)から受信できている間は InnerTube のコメントは捨てている(DanmakuOverlay)。
+// その間は取りに行く間隔を空けて二重の通信と JSON 解析を減らす(iOS と同じ)。受付期間(10 秒)より短くして、
+// 公式チャットが止まったらすぐ元の間隔に戻れるようにする。
+const youtubeChatPollWhileOfficialMs = 8000;
+const youtubeOfficialChatActiveUntil = new Map<string, number>();
+
+/** 公式チャットからコメントが届いた(streamId の配信)。until まで InnerTube の取得間隔を空ける。 */
+export function markYouTubeOfficialChatActive(streamId: string, until: number): void {
+  youtubeOfficialChatActiveUntil.set(streamId, until);
+}
+
+export function youtubeOfficialChatActive(streamId: string, now = Date.now()): boolean {
+  const until = youtubeOfficialChatActiveUntil.get(streamId);
+  if (until === undefined) {
+    return false;
+  }
+  if (now >= until) {
+    youtubeOfficialChatActiveUntil.delete(streamId);
+    return false;
+  }
+  return true;
+}
 const youtubeChatSeenLimit = 20000;
 const youtubeChatSeenKeep = 12000;
+// 失敗が続く接続先(存在しないチャンネル、配信していない枠、即切断するサーバー)へ
+// 固定間隔で叩き続けないよう、連続失敗ごとに間隔を倍にする(上限 60 秒)。
+// 実際に受信できた時点で失敗回数を 0 に戻す。
+const chatReconnectMaxMs = 60_000;
+
+export function chatReconnectDelayMs(baseMs: number, consecutiveFailures: number): number {
+  const exponent = Math.min(Math.max(0, consecutiveFailures), 8);
+  return Math.min(chatReconnectMaxMs, baseMs * 2 ** exponent);
+}
 
 export function startChatClient(stream: StreamItem, settings: AppSettings, emit: Emit, status: Status): ChatClient {
   if (!isDanmakuEnabled(settings)) {
@@ -66,15 +97,14 @@ function startNiconicoChat(stream: StreamItem, emit: Emit, status: Status): Chat
   // 実コメントは隠しセッション WebView の NDGR ストリームから来る(niconicoComments 経由)。
   status('ニコ生コメント受信中');
   const unsubscribe = subscribeNiconicoComments(stream.channel, comment => {
-    emit(
-      makeChatEvent(
-        'niconico',
-        comment.id ? `nico:${comment.id}` : `nico:${Date.now()}:${Math.random().toString(36).slice(2)}`,
-        comment.text,
-        textTokens(comment.text),
-        comment.author,
-      ),
+    const event = makeChatEvent(
+      'niconico',
+      comment.id ? `nico:${comment.id}` : `nico:${Date.now()}:${Math.random().toString(36).slice(2)}`,
+      comment.text,
+      textTokens(comment.text),
+      comment.author,
     );
+    emit(comment.style ? {...event, style: comment.style} : event);
   });
   return {stop: unsubscribe};
 }
@@ -95,6 +125,7 @@ function startTwitchChat(stream: StreamItem, emit: Emit, status: Status): ChatCl
   let stopped = false;
   let socket: WebSocket | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
   const connect = () => {
     if (stopped) {
       return;
@@ -110,6 +141,7 @@ function startTwitchChat(stream: StreamItem, emit: Emit, status: Status): ChatCl
       status('Twitchコメント接続済み');
     };
     socket.onmessage = event => {
+      failures = 0;
       const text = String(event.data ?? '');
       if (text.includes('PING :tmi.twitch.tv')) {
         socket?.send('PONG :tmi.twitch.tv');
@@ -121,7 +153,8 @@ function startTwitchChat(stream: StreamItem, emit: Emit, status: Status): ChatCl
     };
     socket.onclose = () => {
       if (!stopped) {
-        retryTimer = setTimeout(connect, 3000);
+        retryTimer = setTimeout(connect, chatReconnectDelayMs(3000, failures));
+        failures += 1;
       }
     };
   };
@@ -191,6 +224,7 @@ function startKickChat(stream: StreamItem, emit: Emit, status: Status): ChatClie
   let socket: WebSocket | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
   const channel = cleanChannel(stream.channel);
   const clientId = kickRealtimeClientId();
   const onEvent = (eventName: string, payload: any) => handleKickEvent(eventName, payload, emit, channel);
@@ -210,7 +244,8 @@ function startKickChat(stream: StreamItem, emit: Emit, status: Status): ChatClie
       return;
     }
     clearTimers();
-    retryTimer = setTimeout(connect, delayMs);
+    retryTimer = setTimeout(connect, chatReconnectDelayMs(delayMs, failures));
+    failures += 1;
   };
   const watchClose = (ws: WebSocket) => {
     ws.onclose = () => {
@@ -234,6 +269,7 @@ function startKickChat(stream: StreamItem, emit: Emit, status: Status): ChatClie
       status('Kickコメント接続済み');
     };
     ws.onmessage = event => {
+      failures = 0;
       const text = String(event.data ?? '');
       const heartbeat = kickHeartbeatResponse(text);
       if (heartbeat) {
@@ -282,6 +318,7 @@ function startKickChat(stream: StreamItem, emit: Emit, status: Status): ChatClie
           ws.close();
         } else {
           if (frame.id === 1) {
+            failures = 0;
             channels.forEach(name => send({subscribe: {channel: name}}));
             status('Kickコメント接続済み');
           }
@@ -335,14 +372,14 @@ function startKickChat(stream: StreamItem, emit: Emit, status: Status): ChatClie
 
 async function fetchKickChannelInfo(channel: string): Promise<{chatroomId: string; channelId?: string}> {
   const url = `https://kick.com/api/v2/channels/${encodeURIComponent(channel)}`;
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: {
       Accept: 'application/json, text/plain, */*',
       'User-Agent': mobileUserAgent,
       Referer: `https://kick.com/${channel}`,
       Origin: 'https://kick.com',
     },
-  });
+  }, 10000);
   if (!response.ok) {
     throw new Error(`Kickコメント情報取得失敗 HTTP ${response.status}`);
   }
@@ -483,6 +520,7 @@ function startYouTubeChat(stream: StreamItem, emit: Emit, status: Status): ChatC
   let timer: ReturnType<typeof setTimeout> | undefined;
   const seen = new Set<string>();
   const videoId = youtubeVideoId(stream.channel);
+  let failures = 0;
 
   const run = async () => {
     try {
@@ -504,6 +542,7 @@ function startYouTubeChat(stream: StreamItem, emit: Emit, status: Status): ChatC
             // 停止後に届いた応答を、破棄済みの overlay キュー/gift registry へ戻さない。
             return;
           }
+          failures = 0;
           continuation = page.continuation ?? continuation;
           page.events.forEach(event => {
             if (!seen.has(event.id)) {
@@ -516,20 +555,22 @@ function startYouTubeChat(stream: StreamItem, emit: Emit, status: Status): ChatC
             seen.clear();
             keep.forEach(id => seen.add(id));
           }
-          timer = setTimeout(poll, page.timeoutMs);
+          timer = setTimeout(poll, youtubeOfficialChatActive(stream.id) ? youtubeChatPollWhileOfficialMs : page.timeoutMs);
         } catch {
           if (stopped) {
             return;
           }
           status('YouTubeコメント再接続中');
-          timer = setTimeout(run, youtubeChatReconnectMs);
+          timer = setTimeout(run, chatReconnectDelayMs(youtubeChatReconnectMs, failures));
+          failures += 1;
         }
       };
       poll();
     } catch {
       status('YouTubeライブチャット待機中');
       if (!stopped) {
-        timer = setTimeout(run, 5000);
+        timer = setTimeout(run, chatReconnectDelayMs(5000, failures));
+        failures += 1;
       }
     }
   };
@@ -826,7 +867,12 @@ function startTwitCastingChat(stream: StreamItem, emit: Emit, status: Status): C
   let stopped = false;
   let socket: WebSocket | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
   const channel = cleanChannel(stream.channel);
+  const retry = () => {
+    retryTimer = setTimeout(connect, chatReconnectDelayMs(5000, failures));
+    failures += 1;
+  };
   const connect = async () => {
     try {
       status('ツイキャスコメント接続中');
@@ -836,17 +882,23 @@ function startTwitCastingChat(stream: StreamItem, emit: Emit, status: Status): C
         return;
       }
       socket = new WebSocket(wsURL);
-      socket.onopen = () => status('ツイキャスコメント接続済み');
-      socket.onmessage = event => handleTwitCastingMessage(String(event.data ?? ''), emit);
+      socket.onopen = () => {
+        status('ツイキャスコメント接続済み');
+      };
+      socket.onmessage = event => {
+        // 開いてすぐ閉じる接続でも待ち時間を延ばし続けるよう、実際に受け取れてから失敗回数を戻す
+        failures = 0;
+        handleTwitCastingMessage(String(event.data ?? ''), emit);
+      };
       socket.onclose = () => {
         if (!stopped) {
-          retryTimer = setTimeout(connect, 5000);
+          retry();
         }
       };
     } catch (error) {
       status(error instanceof Error ? error.message : String(error));
       if (!stopped) {
-        retryTimer = setTimeout(connect, 5000);
+        retry();
       }
     }
   };
@@ -888,7 +940,7 @@ async function fetchTwitCastingMovieId(channel: string): Promise<string> {
 }
 
 async function fetchTwitCastingSubscribeURL(movieId: string, channel: string): Promise<string> {
-  const response = await fetch('https://twitcasting.tv/eventpubsuburl.php', {
+  const response = await fetchWithTimeout('https://twitcasting.tv/eventpubsuburl.php', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -899,7 +951,7 @@ async function fetchTwitCastingSubscribeURL(movieId: string, channel: string): P
       'X-Requested-With': 'XMLHttpRequest',
     },
     body: `movie_id=${encodeURIComponent(movieId)}`,
-  });
+  }, 10000);
   const json = await response.json();
   const url = stringValue(json?.url);
   if (!url) {

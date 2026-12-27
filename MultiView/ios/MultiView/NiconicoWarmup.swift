@@ -38,7 +38,9 @@ final class NiconicoWarmup: NSObject, WKNavigationDelegate {
 
     let config = WKWebViewConfiguration()
     config.allowsInlineMediaPlayback = true
-    config.mediaTypesRequiringUserActionForPlayback = []
+    // Cookie を整えるためだけの隠しページなので、ページ自身のプレイヤーは再生させない
+    // (自動再生させると、同じ配信をもう 1 本デコードして発熱していた)。
+    config.mediaTypesRequiringUserActionForPlayback = .all
     config.websiteDataStore = .default()
     WebAdBlocker.install(on: config)
     let web = WKWebView(frame: CGRect(x: -240, y: -240, width: 160, height: 160), configuration: config)

@@ -62,6 +62,9 @@ import {useNetworkType} from './src/network';
 import {parseStreamURL} from './src/streamURL';
 import {appSafeAreaEdges} from './src/layout';
 import {orderedPlatforms, platformIds, platformInfo} from './src/platforms';
+import {defaultDanmakuSpeed} from './src/danmakuEngine';
+import {readSecureAuthItem, writeSecureAuthItem} from './src/secureAuthStorage';
+import {readPersistedItem, type PersistedRead} from './src/persistedRead';
 import {useAutoHidingChrome} from './src/useAutoHidingChrome';
 import {TabButton} from './src/components/TabButton';
 import {VolumeOverlay} from './src/components/VolumeOverlay';
@@ -87,7 +90,8 @@ const SETTINGS_KEY = 'multiview.android.settings.v2';
 const LEGACY_SETTINGS_KEY = 'multiview.android.settings.v1';
 const VOLUMES_KEY = 'multiview.android.volumes.v1';
 
-const settingsSchemaVersion = 3;
+// v4: 弾幕の速さの初期値を 70% に(iOS と同じ)。v3 までの初期値 0.13 のままなら 70% へ移す。
+const settingsSchemaVersion = 4;
 
 const defaultSettings: AppSettings = {
   settingsVersion: settingsSchemaVersion,
@@ -104,10 +108,11 @@ const defaultSettings: AppSettings = {
   wifiQuality: 'high',
   mobileQuality: 'economy',
   danmakuFontSize: 20,
-  danmakuSpeed: 0.13,
+  danmakuSpeed: defaultDanmakuSpeed,
   danmakuOpacity: 0.9,
   danmakuMaxLines: 0,
   danmakuMaxLength: 0,
+  danmakuEmojiScale: 1,
   niconicoLowLatency: false,
   showGiftEffects: true,
   giftSoundEnabled: true,
@@ -157,11 +162,21 @@ function sanitizeSettings(raw: unknown): AppSettings {
     wifiQuality: source.wifiQuality === 'economy' ? 'economy' : 'high',
     mobileQuality: source.mobileQuality === 'high' ? 'high' : 'economy',
     danmakuFontSize: clampNumber(source.danmakuFontSize, 12, 40, defaultSettings.danmakuFontSize),
-    danmakuSpeed: clampNumber(source.danmakuSpeed, 0.026, 0.39, defaultSettings.danmakuSpeed),
+    danmakuSpeed: migrateDanmakuSpeed(source.danmakuSpeed, sourceVersion),
     danmakuOpacity: clampNumber(source.danmakuOpacity, 0.3, 1, defaultSettings.danmakuOpacity),
     danmakuMaxLines: Math.round(clampNumber(source.danmakuMaxLines, 0, 20, defaultSettings.danmakuMaxLines)),
     danmakuMaxLength: Math.round(clampNumber(source.danmakuMaxLength, 0, 500, defaultSettings.danmakuMaxLength)),
+    danmakuEmojiScale: clampNumber(source.danmakuEmojiScale, 0.5, 2, defaultSettings.danmakuEmojiScale),
   };
+}
+
+// 設定 v3 までの初期値(0.13 = ニコ生公式の速さ)のままなら、新しい初期値(70%)にする。iOS と同じ移行。
+function migrateDanmakuSpeed(value: unknown, sourceVersion: number): number {
+  const speed = clampNumber(value, 0.026, 0.39, defaultSettings.danmakuSpeed);
+  if (sourceVersion < 4 && Math.abs(speed - 0.13) < 0.0001) {
+    return defaultDanmakuSpeed;
+  }
+  return speed;
 }
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
@@ -192,6 +207,8 @@ export default function App() {
   const authRef = useRef(auth);
   const authWriteChainRef = useRef<Promise<void>>(Promise.resolve());
   const authStorageReadFailedRef = useRef(false);
+  // 起動時に読めなかった保存キー。この起動中は書き込まず、保存済みの一覧/設定を空や旧データで上書きしない。
+  const unreadableKeysRef = useRef(new Set<string>());
   const pendingOAuthRef = useRef(pendingOAuth);
   const pendingHandoffURLRef = useRef<string | null>(null);
   const pendingOAuthURLRef = useRef<string | null>(null);
@@ -207,7 +224,7 @@ export default function App() {
       .then(async () => {
         let current = authRef.current;
         if (authStorageReadFailedRef.current) {
-          const recovered = await readStoredAuthWithRetry(() => AsyncStorage.getItem(AUTH_STORAGE_KEY));
+          const recovered = await readStoredAuthWithRetry(() => readSecureAuthItem(AUTH_STORAGE_KEY));
           if (!recovered.ok) {
             throw new Error('保存済みの認証情報を再読み込みできないため、上書きを中止しました。もう一度お試しください。');
           }
@@ -232,7 +249,7 @@ export default function App() {
         // UI だけログイン/更新済みになって再起動で巻き戻る不整合(refresh token
         // ローテーション後のセッション喪失)を防ぐ。
         const serialized = JSON.stringify(merged);
-        await writeStoredAuthWithRetry(() => AsyncStorage.setItem(AUTH_STORAGE_KEY, serialized));
+        await writeStoredAuthWithRetry(() => writeSecureAuthItem(AUTH_STORAGE_KEY, serialized));
         authRef.current = merged;
         setAuth(merged);
         return merged;
@@ -256,26 +273,55 @@ export default function App() {
       : AsyncStorage.removeItem(PENDING_DEVICE_OAUTH_STORAGE_KEY);
   }, []);
 
+  const importHandoff = useCallback<HandoffImporter>((nextStreams, nextSettings, mode) => {
+    if (mode === 'append') {
+      // iOS Handoff「追加する」: 既存タブを保ち、未追加のものだけ足す。
+      // レイアウト等の設定は「置き換える」時のみ反映する(iOS準拠)。
+      setStreams(current => {
+        const existing = new Set(current.map(stream => stream.id));
+        return [...current, ...nextStreams.filter(stream => !existing.has(stream.id))];
+      });
+    } else {
+      setStreams(nextStreams);
+      setSettings(current => sanitizeSettings({...current, ...nextSettings}));
+    }
+    setActiveTab('viewing');
+  }, []);
+
+  // multiview://handoff は他のアプリや Web ページからも開ける。黙って視聴タブを置き換えず、
+  // 引き継ぎ画面(HandoffModal)と同じく、置き換える / 追加する / キャンセルを選んでもらう。
   const applyHandoffURL = useCallback((url: string) => {
     const decoded = decodeHandoff(url);
     const nextStreams = decoded.streams.map(stream => makeStream(stream.platform, stream.channel));
-    setStreams(nextStreams);
-    setSettings(current => ({...current, ...decoded.settings}));
-    setActiveTab('viewing');
-  }, []);
+    const layout = decoded.settings.layoutMode;
+    if (!nextStreams.length) {
+      Alert.alert('タブが空です', '受け取れる視聴タブがありませんでした。');
+      return;
+    }
+    Alert.alert(`${nextStreams.length} タブを受け取りました`, 'この端末の視聴タブをどうしますか?', [
+      // 外から渡された設定はレイアウトだけ反映する(iOS の引き継ぎもレイアウトだけを運ぶ)。
+      {text: '置き換える', style: 'destructive', onPress: () => importHandoff(nextStreams, layout ? {layoutMode: layout} : {}, 'replace')},
+      {text: '追加する', onPress: () => importHandoff(nextStreams, {}, 'append')},
+      {text: 'キャンセル', style: 'cancel'},
+    ]);
+  }, [importHandoff]);
 
   useEffect(() => {
     let mounted = true;
     const readItem = (key: string) => AsyncStorage.getItem(key).catch(() => null);
-    const readCurrentOrLegacy = async (key: string, legacyKey: string) => {
-      const current = await readItem(key);
-      return current ?? readItem(legacyKey);
-    };
+    const readGuarded = (key: string, legacyKey?: string) =>
+      readPersistedItem(AsyncStorage, key, legacyKey).then((read: PersistedRead) => {
+        if (!read.ok) {
+          unreadableKeysRef.current.add(key);
+          return null;
+        }
+        return read.value;
+      });
     Promise.all([
-      readCurrentOrLegacy(STREAMS_KEY, LEGACY_STREAMS_KEY),
-      readCurrentOrLegacy(SETTINGS_KEY, LEGACY_SETTINGS_KEY),
-      readItem(VOLUMES_KEY),
-      readStoredAuthWithRetry(() => AsyncStorage.getItem(AUTH_STORAGE_KEY)),
+      readGuarded(STREAMS_KEY, LEGACY_STREAMS_KEY),
+      readGuarded(SETTINGS_KEY, LEGACY_SETTINGS_KEY),
+      readGuarded(VOLUMES_KEY),
+      readStoredAuthWithRetry(() => readSecureAuthItem(AUTH_STORAGE_KEY)),
       readItem(PENDING_OAUTH_STORAGE_KEY),
       readItem(PENDING_DEVICE_OAUTH_STORAGE_KEY),
     ])
@@ -337,6 +383,12 @@ export default function App() {
           const restoredDevice = sanitizePendingDeviceOAuth(parsed);
           setPendingDeviceOAuth(restoredDevice);
         });
+        if (unreadableKeysRef.current.size > 0) {
+          Alert.alert(
+            '保存データの読み込み失敗',
+            '視聴タブまたは設定を読み込めませんでした。保存済みのデータを上書きしないよう、この起動中の変更は保存しません。アプリを再起動すると再読み込みします。',
+          );
+        }
         if (hadInvalidData) {
           Alert.alert('一部データの読み込み失敗', '破損した保存項目だけを初期化し、他の設定と認証情報は保持しました。');
         }
@@ -351,19 +403,19 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (hydrated) {
+    if (hydrated && !unreadableKeysRef.current.has(STREAMS_KEY)) {
       AsyncStorage.setItem(STREAMS_KEY, JSON.stringify(streams)).catch(() => undefined);
     }
   }, [hydrated, streams]);
 
   useEffect(() => {
-    if (hydrated) {
+    if (hydrated && !unreadableKeysRef.current.has(SETTINGS_KEY)) {
       AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)).catch(() => undefined);
     }
   }, [hydrated, settings]);
 
   useEffect(() => {
-    if (!hydrated) {
+    if (!hydrated || unreadableKeysRef.current.has(VOLUMES_KEY)) {
       return;
     }
     // 音量はドラッグ中に連続更新される。move毎にディスクへ書かず、落ち着いてから
@@ -683,21 +735,6 @@ export default function App() {
     setSettings(current => sanitizeSettings({...current, ...patch}));
   }, []);
 
-  const importHandoff = useCallback<HandoffImporter>((nextStreams, nextSettings, mode) => {
-    if (mode === 'append') {
-      // iOS Handoff「追加する」: 既存タブを保ち、未追加のものだけ足す。
-      // レイアウト等の設定は「置き換える」時のみ反映する(iOS準拠)。
-      setStreams(current => {
-        const existing = new Set(current.map(stream => stream.id));
-        return [...current, ...nextStreams.filter(stream => !existing.has(stream.id))];
-      });
-    } else {
-      setStreams(nextStreams);
-      setSettings(current => sanitizeSettings({...current, ...nextSettings}));
-    }
-    setActiveTab('viewing');
-  }, []);
-
   const setStreamVolume = useCallback((stream: StreamItem, volume: number) => {
     setVolumes(current => ({...current, [stream.id]: Math.max(0, Math.min(1, volume))}));
   }, []);
@@ -842,6 +879,7 @@ function ViewingScreen({
               <View key={stream.id} style={[styles.streamCellWrap, {width}]}>
                 <StreamCell
                   viewingActive={active}
+                  obscured={focused !== null}
                   stream={stream}
                   settings={settings}
                   streamCount={streams.length}
@@ -959,6 +997,7 @@ function gridSlots(streams: StreamItem[], layoutMode: AppSettings['layoutMode'])
 // されるのを防ぐ。ハンドラ props は親側で useCallback 済みの安定参照を渡す前提。
 const StreamCell = React.memo(function StreamCell({
   viewingActive,
+  obscured,
   stream,
   settings,
   streamCount,
@@ -979,6 +1018,7 @@ const StreamCell = React.memo(function StreamCell({
   viewMode,
 }: {
   viewingActive?: boolean;
+  obscured?: boolean;
   stream: StreamItem;
   settings: AppSettings;
   streamCount: number;
@@ -1146,6 +1186,7 @@ const StreamCell = React.memo(function StreamCell({
         ) : (
           <StreamPlayer
             viewingActive={viewingActive}
+            obscured={obscured}
             stream={stream}
             settings={settings}
             streamCount={streamCount}
@@ -1162,7 +1203,7 @@ const StreamCell = React.memo(function StreamCell({
           <View style={sharedStyles.playerChrome} pointerEvents="box-none">
             {!chromeVisible && <Pressable style={sharedStyles.chromeRevealTouch} onPress={showChrome} />}
             {settings.showViewerCount && (
-              <ViewerCountBadge stream={stream} externalCount={webViewerCount} visible={chromeVisible} active={viewingActive !== false} />
+              <ViewerCountBadge stream={stream} externalCount={webViewerCount} visible={chromeVisible} active={viewingActive !== false && !obscured} />
             )}
             <View
               style={[sharedStyles.autoHideChrome, !chromeVisible && sharedStyles.autoHideChromeHidden]}

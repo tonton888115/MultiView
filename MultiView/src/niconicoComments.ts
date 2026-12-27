@@ -3,7 +3,36 @@
 // pushNiconicoComment を呼ぶ。DanmakuOverlay は chat.ts 経由で subscribe して弾幕表示する。
 // raidFollow と同様、プレイヤー階層を跨ぐ通知を props 多層伝播せず module-level で配る。
 
-export type NiconicoComment = {id?: string; text: string; author?: string};
+import {niconicoNamedColors, type DanmakuCommentStyle} from './danmakuEngine';
+
+export type NiconicoComment = {id?: string; text: string; author?: string; style?: DanmakuCommentStyle};
+
+/** 隠しセッション WebView から届いたコメントのコマンド(位置・大きさ・色・書体・半透明)を確かめて取り出す。 */
+export function niconicoCommentStyle(raw: unknown): DanmakuCommentStyle | undefined {
+  if (!raw || typeof raw !== 'object') {
+    return undefined;
+  }
+  const value = raw as Record<string, unknown>;
+  const style: DanmakuCommentStyle = {};
+  if (value.position === 'top' || value.position === 'bottom') {
+    style.position = value.position;
+  }
+  if (value.size === 'big' || value.size === 'small') {
+    style.size = value.size;
+  }
+  if (typeof value.color === 'string' && /^#[0-9a-f]{6}$/i.test(value.color)) {
+    style.color = value.color.toLowerCase();
+  } else if (typeof value.namedColor === 'number' && Number.isInteger(value.namedColor)) {
+    style.color = niconicoNamedColors[value.namedColor];
+  }
+  if (value.fontFace === 'mincho' || value.fontFace === 'gothic') {
+    style.fontFace = value.fontFace;
+  }
+  if (value.translucent === true) {
+    style.translucent = true;
+  }
+  return Object.keys(style).length > 0 ? style : undefined;
+}
 type Listener = (comment: NiconicoComment) => void;
 
 const listeners = new Map<string, Set<Listener>>();

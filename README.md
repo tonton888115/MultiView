@@ -54,7 +54,7 @@ SideStore で LiveContainer を導入し、LiveContainer に MultiView の IPA �
 
 コメント投稿や YouTube 弾幕には、サービスごとのログインや OAuth 設定が必要です。現状、OAuth の Client ID / Client Secret はアプリに同梱していません。設定画面から各自の Client ID を入力する構成です。
 
-トークンは iOS Keychain に保存されます。Webログインが必要なサービスは、アプリ内 WebView の Cookie を使います。
+トークンと Kick の Client Secret は、iOS では Keychain に、Android では Android Keystore の鍵で暗号化して保存されます(古い版で平文保存されていた値は、最初に読んだ時に移し替えます)。Webログインが必要なサービスは、アプリ内 WebView の Cookie を使います。
 
 ## セキュリティ / 公開について
 
@@ -69,4 +69,17 @@ SideStore で LiveContainer を導入し、LiveContainer に MultiView の IPA �
 
 ## 開発者向け
 
-アプリ本体は `MultiView/ios/MultiView/*.swift` の UIKit ネイティブ実装です。ビルド設定は `codemagic.yaml` と `tools/` にあります。
+iOS 版は `MultiView/ios/MultiView/*.swift` の UIKit ネイティブ実装です。ビルド設定は `codemagic.yaml`、`.github/workflows/ios-ipa.yml` と `tools/` にあります。
+
+Android 版は React Native(`MultiView/App.tsx`、`MultiView/src/`)と Kotlin のネイティブモジュール(`MultiView/android/`)です。JDK 17 と Android SDK が必要です。
+
+```sh
+cd MultiView
+npm ci
+npx tsc --noEmit && npx jest
+cd android && ./gradlew assembleDebug
+```
+
+Windows では `tools/android-zfold7.ps1` が長いパス対策をしてからビルド・インストールします。
+
+リリースビルドは、`MULTIVIEW_UPLOAD_STORE_FILE` / `MULTIVIEW_UPLOAD_STORE_PASSWORD` / `MULTIVIEW_UPLOAD_KEY_ALIAS` / `MULTIVIEW_UPLOAD_KEY_PASSWORD` を `~/.gradle/gradle.properties` か環境変数で渡すと自分の鍵で署名します。未設定だと React Native 雛形の公開 debug 鍵で署名されます(誰でも同じ署名の APK を作れるため、配布には使わないでください)。

@@ -117,7 +117,7 @@ export function estimateTokenWidth(tokens: DanmakuToken[], fontSize: number): nu
   }, 12);
 }
 
-function estimateTextWidth(text: string, fontSize: number): number {
+export function estimateTextWidth(text: string, fontSize: number): number {
   let units = 0;
   for (const char of Array.from(text)) {
     const code = char.codePointAt(0) ?? 0;

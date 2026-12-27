@@ -12,6 +12,8 @@ private enum YouTubeChatMode {
 
 private let youtubeChatMinPollInterval: TimeInterval = 0.7
 private let youtubeChatMaxPollInterval: TimeInterval = 1.6
+/// 公式チャットから受信できている間の InnerTube の取得間隔(受付期間より短くして、止まった時にすぐ戻れるように)。
+private let youtubeChatPollWhileOfficialInterval: TimeInterval = 8
 private let youtubeChatReconnectInterval: TimeInterval = 3.5
 private let youtubeChatSeenLimit = 20000
 private let youtubeChatSeenKeep = 12000
@@ -443,6 +445,12 @@ final class YouTubeNativePlayerView: UIView, PlaybackResumable, PlaybackStoppabl
   }
 
   private func youtubeChatPollDelay(milliseconds: Int) -> TimeInterval {
+    // 公式チャット(隠し WebView)からコメントが届いている間は、InnerTube で取ったコメントは捨てている
+    // (emitLiveChatMessages)。その間は取りに行く間隔を空けて、二重の通信と JSON 解析を減らす。
+    // 公式チャットが止まれば受付期間が切れ、次の取得から元の間隔に戻る。
+    if Date() < officialChatActiveUntil {
+      return youtubeChatPollWhileOfficialInterval
+    }
     let requested = TimeInterval(milliseconds) / 1000.0
     return min(youtubeChatMaxPollInterval, max(youtubeChatMinPollInterval, requested))
   }
@@ -1307,23 +1315,38 @@ final class YouTubeNativePlayerView: UIView, PlaybackResumable, PlaybackStoppabl
       if (own && remember(own.id)) { post(own); }
     }
     Array.prototype.forEach.call(root.querySelectorAll(rendererSelector), function(element) {
+      // 見たことのあるコメントは解析しない(innerText は画面の再計算を伴い重い)。
+      if (element.id && seen.has(element.id)) { return; }
       var parsed = parseRenderer(element);
       if (parsed && remember(parsed.id)) { post(parsed); }
     });
   }
 
+  // ボタンの文字は textContent で読む(innerText はページ全体の再計算を起こし、5 秒おきに重かった)。
+  function labelText(node) {
+    return node ? String(node.textContent || '').replace(/\s+/g, ' ').trim() : '';
+  }
+
+  // 「上位のチャット」から「すべてのチャット」へ切り替える。切り替えたら(または一定回数で)やめる。
+  var preferAttempts = 0;
+  var preferTimer = null;
   function preferAllMessages() {
+    preferAttempts += 1;
+    if (preferAttempts > 12 && preferTimer) { clearInterval(preferTimer); preferTimer = null; return; }
     var buttons = Array.prototype.slice.call(document.querySelectorAll('button, yt-icon-button, tp-yt-paper-item, ytd-menu-service-item-renderer'));
     var topSelected = buttons.some(function(button) {
-      var label = visibleText(button).toLowerCase() + ' ' + String(button.getAttribute('aria-label') || '').toLowerCase();
+      var label = labelText(button).toLowerCase() + ' ' + String(button.getAttribute('aria-label') || '').toLowerCase();
       return label.indexOf('top chat') >= 0 || label.indexOf('トップチャット') >= 0;
     });
-    if (!topSelected) { return; }
+    if (!topSelected) {
+      if (preferAttempts > 2 && preferTimer) { clearInterval(preferTimer); preferTimer = null; }
+      return;
+    }
     var menuButton = document.querySelector('#menu-button button, yt-sort-filter-sub-menu-renderer button, button[aria-label*="chat"], button[aria-label*="チャット"]');
     if (menuButton) { try { menuButton.click(); } catch (error) {} }
     setTimeout(function() {
       Array.prototype.forEach.call(document.querySelectorAll('tp-yt-paper-item, ytd-menu-service-item-renderer, yt-formatted-string'), function(item) {
-        var label = visibleText(item).toLowerCase();
+        var label = labelText(item).toLowerCase();
         var isTop = label.indexOf('top chat') >= 0 || label.indexOf('トップチャット') >= 0;
         var isAll = label.indexOf('live chat') >= 0 || label.indexOf('all messages') >= 0 || label.indexOf('すべてのメッセージ') >= 0 || (label.indexOf('チャット') >= 0 && !isTop);
         if (isAll && !isTop) {
@@ -1339,9 +1362,10 @@ final class YouTubeNativePlayerView: UIView, PlaybackResumable, PlaybackStoppabl
     });
   });
   observer.observe(document.documentElement || document, {childList: true, subtree: true});
-  setInterval(function() { scan(document); }, 2000);
+  // 新しいコメントは MutationObserver で拾う。全体の見直しは取りこぼし対策の保険なので 10 秒おきで足りる。
+  setInterval(function() { scan(document); }, 10000);
   setTimeout(function() { scan(document); post({type: 'status', message: 'YouTube公式チャット監視中'}); }, 800);
-  setInterval(preferAllMessages, 5000);
+  preferTimer = setInterval(preferAllMessages, 5000);
   preferAllMessages();
   return true;
 })();

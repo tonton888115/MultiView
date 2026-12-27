@@ -1,4 +1,12 @@
-import {extractYouTubeChatSessionFromHTML, kickHeartbeatResponse, kickSupportEvent, youtubeChatEventsFromAction, youtubeChatPollDelayMs} from '../chat';
+import {
+  extractYouTubeChatSessionFromHTML,
+  kickHeartbeatResponse,
+  kickSupportEvent,
+  markYouTubeOfficialChatActive,
+  youtubeChatEventsFromAction,
+  youtubeChatPollDelayMs,
+  youtubeOfficialChatActive,
+} from '../chat';
 
 describe('Kick support events', () => {
   it('answers the Pusher heartbeat so an idle chat socket is not disconnected', () => {
@@ -234,5 +242,14 @@ describe('youtubeChatPollDelayMs', () => {
     expect(youtubeChatPollDelayMs(3000)).toBe(1600);
     expect(youtubeChatPollDelayMs(500)).toBe(700);
     expect(youtubeChatPollDelayMs(undefined)).toBe(1600);
+  });
+});
+
+describe('YouTube InnerTube polling while the official chat bridge delivers', () => {
+  it('reports the official bridge as active only until its window ends', () => {
+    markYouTubeOfficialChatActive('youtube:test', 10_000);
+    expect(youtubeOfficialChatActive('youtube:test', 9_999)).toBe(true);
+    expect(youtubeOfficialChatActive('youtube:test', 10_000)).toBe(false);
+    expect(youtubeOfficialChatActive('youtube:other', 0)).toBe(false);
   });
 });
