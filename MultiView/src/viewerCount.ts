@@ -31,9 +31,9 @@ export async function fetchViewerCount(stream: StreamItem): Promise<number | nul
 
 async function fetchKickViewerCount(rawChannel: string): Promise<number | null> {
   const channel = rawChannel.trim().replace(/^@+/, '').split(/[/?#\s]/)[0];
-  const response = await fetch(`https://kick.com/api/v2/channels/${encodeURIComponent(channel)}`, {
+  const response = await fetchWithTimeout(`https://kick.com/api/v2/channels/${encodeURIComponent(channel)}`, {
     headers: {'User-Agent': desktopUserAgent, Accept: 'application/json'},
-  });
+  }, 10000);
   const json = await response.json();
   return json?.livestream
     ? numberFromKeys(json.livestream, ['viewer_count', 'viewerCount', 'viewers', 'viewersCount', 'currentViewers'])
@@ -42,7 +42,7 @@ async function fetchKickViewerCount(rawChannel: string): Promise<number | null> 
 
 async function fetchTwitchViewerCount(rawChannel: string): Promise<number | null> {
   const channel = rawChannel.trim().replace(/^[@#]+/, '').split(/[/?#\s]/)[0].toLowerCase();
-  const response = await fetch('https://gql.twitch.tv/gql', {
+  const response = await fetchWithTimeout('https://gql.twitch.tv/gql', {
     method: 'POST',
     headers: {
       'Client-ID': 'kimne78kx3ncx6brgo4mv6wki5h1ko',
@@ -54,7 +54,7 @@ async function fetchTwitchViewerCount(rawChannel: string): Promise<number | null
       variables: {login: channel},
       query: 'query ViewerCount($login: String!) { user(login: $login) { stream { viewersCount } } }',
     }),
-  });
+  }, 10000);
   const json = await response.json();
   return toNumber(json?.data?.user?.stream?.viewersCount);
 }
