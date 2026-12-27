@@ -52,5 +52,6 @@ describe('escapeForInjectedString', () => {
   it('escapes quotes/backslashes and flattens newlines', () => {
     expect(escapeForInjectedString("a'b\\c\nd")).toBe("a\\'b\\\\c d");
     expect(escapeForInjectedString('line1\r\nline2')).toBe('line1 line2');
+    expect(escapeForInjectedString('a\rb\u2028c\u2029d')).toBe('a b c d');
   });
 });
