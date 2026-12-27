@@ -2,6 +2,7 @@ import type {StreamItem} from './types';
 import {fetchWithTimeout} from './network';
 import {
   desktopUserAgent,
+  liveResolutionURL,
   mobileUserAgent,
   resolveLiveYouTubeVideoID,
   webStreamURL,
@@ -183,10 +184,9 @@ function youtubeViewerURL(raw: string): string | null {
   if (id) {
     return `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
   }
-  if (value.startsWith('@')) {
-    return `https://www.youtube.com/${encodeURIComponent(value)}/live`;
-  }
-  return `https://www.youtube.com/@${encodeURIComponent(value.replace(/^@+/, ''))}/live`;
+  // channel/UC… や '@handle/live' を @ ハンドルとしてまとめてエンコードすると、
+  // '@channel%2FUC…' のような存在しないページになる。再生側と同じ URL を使う。
+  return liveResolutionURL(value);
 }
 
 function numberFromKeys(value: unknown, keys: string[]): number | null {
