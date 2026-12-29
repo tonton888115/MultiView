@@ -36,6 +36,9 @@ const twitchNonStreamPaths = new Set([
   'terms',
   'turbo',
   'store',
+  // 検索ページ(twitch.tv/search?term=…)。フォロー/ランキングのタブはタップしたリンクを全部
+  // 渡してくるので、ここに無いと「search」という配信が追加されてしまう。
+  'search',
 ]);
 
 // popout/NAME/chat や moderator/NAME のように、チャンネル名が2番目に来るパス。
@@ -112,7 +115,9 @@ export function parseStreamURL(raw: string): {platform: PlatformId; channel: str
     if (isNiconicoLiveHost(host) && parts[0] === 'watch' && parts[1]) {
       return {platform: 'niconico', channel: parts.slice(1).join('/')};
     }
-    if (host === 'twitcasting.tv' && parts[0] && parts[0] !== 'search') {
+    // indexcaslist.php や streamserver.php のような .php のページはサイトのページで、
+    // ユーザーではない。フォロー/ランキングのタブでタップしても配信として追加しない。
+    if (host === 'twitcasting.tv' && parts[0] && parts[0] !== 'search' && !/\.php$/i.test(parts[0])) {
       return {platform: 'twitcasting', channel: parts[0]};
     }
   } catch {

@@ -64,3 +64,18 @@ describe('URLs pasted without https://', () => {
     expect(parseStreamURL('channel/UCSJ4gkVC6NrvII8umztf0Ow')).toBeNull();
   });
 });
+
+describe('site pages that are not channels (following/ranking tabs post every tapped link)', () => {
+  it('does not treat the Twitch search page as a channel named "search"', () => {
+    expect(parseStreamURL('https://m.twitch.tv/search?term=xqc')).toBeNull();
+    expect(parseStreamURL('https://www.twitch.tv/search?term=xqc')).toBeNull();
+    expect(parseStreamURL('https://www.twitch.tv/xqc')).toEqual({platform: 'twitch', channel: 'xqc'});
+  });
+
+  it('does not treat TwitCasting .php pages as a user ID', () => {
+    expect(parseStreamURL('https://twitcasting.tv/indexcaslist.php')).toBeNull();
+    expect(parseStreamURL('https://twitcasting.tv/streamserver.php?target=caster')).toBeNull();
+    expect(parseStreamURL('https://twitcasting.tv/c:caster')).toEqual({platform: 'twitcasting', channel: 'c:caster'});
+    expect(parseStreamURL('https://twitcasting.tv/caster/movie/123')).toEqual({platform: 'twitcasting', channel: 'caster'});
+  });
+});
