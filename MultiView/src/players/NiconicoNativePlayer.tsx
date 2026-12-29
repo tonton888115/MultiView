@@ -66,6 +66,7 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
     restartSessionNow,
     startSessionWatchdog,
     markSessionResolved,
+    markSessionFinished,
     handlePlayerStatus,
   } = recovery;
   const sessionKey = `${stream.channel}:${playbackQuality}:${settings.niconicoLowLatency}:${reloadKey}:${sessionReloadTick}`;
@@ -239,7 +240,7 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
         }
       } else if (payload?.type === 'niconicoEnded') {
         rejectPendingComments('番組が終了したためコメントを送信できません');
-        markSessionResolved();
+        markSessionFinished();
         setHls(null);
         setNativeFallbackReason(null);
         const message = typeof payload.message === 'string' && payload.message.trim()
@@ -252,7 +253,7 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
             ? payload.message.trim()
             : 'ニコ生コメントを送信できません',
         );
-        markSessionResolved();
+        markSessionFinished();
         setHls(null);
         setNativeFrameReady(false);
         setSessionEndedMessage(null);
@@ -281,6 +282,7 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
       settings.niconicoShowNicoad,
       settings.niconicoShowNotification,
       markSessionResolved,
+      markSessionFinished,
       rejectPendingComments,
       scheduleReconnect,
     ],
