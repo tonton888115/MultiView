@@ -984,7 +984,7 @@ function gridSlots(streams: StreamItem[], layoutMode: AppSettings['layoutMode'])
 
 // React.memo: 1セルの状態変化(音量ドラッグ等)で全セルのプレイヤー階層が再レンダー
 // されるのを防ぐ。ハンドラ props は親側で useCallback 済みの安定参照を渡す前提。
-const StreamCell = React.memo(function StreamCell({
+export const StreamCell = React.memo(function StreamCell({
   viewingActive,
   obscured,
   stream,
@@ -1074,15 +1074,23 @@ const StreamCell = React.memo(function StreamCell({
     onMove,
     onInteract: showChrome,
   });
+  // 送信が終わる前に送信ボタンをもう一度押しても(キーボードの送信のあとにボタンを押すなど)、
+  // 同じコメントを2回送らない(拡大画面の FocusModal と同じ)。
+  const sendingRef = useRef(false);
   const submitComment = useCallback(() => {
     const text = commentText.trim();
-    if (!text) {
+    if (!text || sendingRef.current) {
       return;
     }
+    sendingRef.current = true;
+    const finish = () => {
+      sendingRef.current = false;
+    };
     setCommentStatus('送信中');
     if (stream.platform === 'niconico') {
       const send = niconicoCommentRef.current;
       if (!send) {
+        finish();
         setCommentStatus('ニコ生のコメント接続がまだ準備できていません。再読み込み後にもう一度試してください。');
         return;
       }
@@ -1094,7 +1102,8 @@ const StreamCell = React.memo(function StreamCell({
         })
         .catch(error => {
           setCommentStatus(error instanceof Error ? error.message : String(error));
-        });
+        })
+        .finally(finish);
       return;
     }
     let operationBase = auth;
@@ -1116,7 +1125,8 @@ const StreamCell = React.memo(function StreamCell({
           return;
         }
         setCommentStatus(error instanceof Error ? error.message : String(error));
-      });
+      })
+      .finally(finish);
   }, [auth, commentText, onAuth, scheduleCommentClose, stream]);
 
   // React.memo の効果を保つため、セル固有ハンドラはここで安定化して子に渡す。
