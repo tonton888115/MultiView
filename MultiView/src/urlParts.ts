@@ -20,7 +20,7 @@ const urlPattern = /^([a-zA-Z][a-zA-Z\d+.-]*:)(?:\/\/([^/?#]*))?([^?#]*)(\?[^#]*
 
 // スキームのない値('@handle' や 'channel/UC…')は null。
 export function parseURLParts(raw: string): URLParts | null {
-  const match = urlPattern.exec(raw.trim());
+  const match = urlPattern.exec(normalizeSpecialURL(raw.trim()));
   if (!match) {
     return null;
   }
@@ -37,6 +37,23 @@ export function parseURLParts(raw: string): URLParts | null {
     hash: hash === '#' ? '' : hash,
     query: parseQueryString(search),
   };
+}
+
+// http(s) などでは、Node やブラウザの URL と同じく、クエリより前の「\」を「/」とみなし、
+// スキームの後ろの斜線の数(0〜何本でも)を問わずアドレスとして読む。
+// 'https://evil.com\@www.youtube.com/' のホストは evil.com になる。
+const specialScheme = /^(https?|wss?|ftp):/i;
+
+function normalizeSpecialURL(value: string): string {
+  const scheme = specialScheme.exec(value);
+  if (!scheme) {
+    return value;
+  }
+  const rest = value.slice(scheme[0].length);
+  const queryStart = rest.search(/[?#]/);
+  const beforeQuery = queryStart >= 0 ? rest.slice(0, queryStart) : rest;
+  const afterQuery = queryStart >= 0 ? rest.slice(queryStart) : '';
+  return `${scheme[0]}//${beforeQuery.replace(/\\/g, '/').replace(/^\/*/, '')}${afterQuery}`;
 }
 
 // 'a=1&b=2'(先頭の ? や # は無くてもよい)を読む。同じ名前は最初の値。

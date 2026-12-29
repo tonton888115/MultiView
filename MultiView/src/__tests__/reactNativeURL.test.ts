@@ -59,6 +59,8 @@ describe('React Native の URL のもとでの読み取り', () => {
     expect(liveResolutionURL('https://www.youtube.com/@Foo')).toBe('https://www.youtube.com/@Foo/live');
     // YouTube 以外の URL は従来どおり取りに行かない。
     expect(liveResolutionURL('https://example.com/@Foo')).toBeNull();
+    // 「\」の前がホスト(Node・ブラウザ・Android の通信と同じ読み方)。YouTube 以外へは取りに行かない
+    expect(liveResolutionURL('https://evil.example\\@www.youtube.com/live')).toBeNull();
     expect(liveResolutionURL('@Foo')).toBe('https://www.youtube.com/@Foo/live');
     expect(liveResolutionURL('channel/UC1234567890')).toBe('https://www.youtube.com/channel/UC1234567890/live');
   });
@@ -78,6 +80,11 @@ describe('parseURLParts', () => {
       'multiview://kick-oauth?code=one&state=state',
       'multiview://twitch-oauth#access_token=abc&state=xyz',
       'https://youtu.be/abcdefghijk',
+      // http(s) では「\」を「/」とみなし、スキームの後ろの斜線の数は問わない
+      'https://evil.example\\@www.youtube.com/live',
+      'https:/www.youtube.com/@Foo',
+      'https:www.youtube.com/@Foo/live',
+      'HTTPS://H.example\\a\\b?q=\\x#\\y',
     ];
     samples.forEach(sample => {
       const parts = parseURLParts(sample);
