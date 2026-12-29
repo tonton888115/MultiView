@@ -196,7 +196,7 @@ function handleTwitchMessage(text: string, platform: PlatformId, emit: Emit, cha
       return;
     }
     const bodyMarker = line.indexOf(' :');
-    const message = bodyMarker >= 0 ? line.slice(bodyMarker + 2) : '';
+    const message = twitchActionBody(bodyMarker >= 0 ? line.slice(bodyMarker + 2) : '');
     if (isUserNotice) {
       // USERNOTICE の本文は送った人が書いた文(再サブのメッセージなど)。配信者か
       // モデレーター以外の本文からはレイド先を拾わない(タグのレイド先は従来どおり)。
@@ -222,6 +222,17 @@ function handleTwitchMessage(text: string, platform: PlatformId, emit: Emit, cha
       superInfo,
     ));
   });
+}
+
+// /me のコメントは IRC の CTCP ACTION として「\u0001ACTION 本文\u0001」で届く。囲みを外して
+// 本文だけにする(エモートの位置 emotes タグも囲みを外した本文に対する位置)。
+function twitchActionBody(message: string): string {
+  const prefix = '\u0001ACTION ';
+  if (!message.startsWith(prefix)) {
+    return message;
+  }
+  const body = message.slice(prefix.length);
+  return body.endsWith('\u0001') ? body.slice(0, -1) : body;
 }
 
 function twitchIRCCommand(line: string): string {
