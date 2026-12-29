@@ -1,7 +1,9 @@
-import React, {useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {StyleSheet} from 'react-native';
 import {WebView, type WebViewMessageEvent} from 'react-native-webview';
+import {chatReconnectDelayMs} from './chat';
 import {makeChatEvent, textTokens} from './danmaku';
+import {onNetworkRestored} from './network';
 import {desktopUserAgent, resolveLiveYouTubeVideoID, youtubeVideoId} from './playback';
 import type {ChatEvent, DanmakuToken, StreamItem} from './types';
 
@@ -25,8 +27,33 @@ type BridgeMessage =
       superInfo?: string;
     };
 
+// ライブ動画IDの解決に失敗した(まだ配信していない・回線が切れていた)時や、チャットのページの
+// 読み込みに失敗した時に、やり直すまでの最初の待ち時間。続けて失敗するたびに倍にする(上限 60 秒)。
+const officialChatRetryBaseMs = 5000;
+
 export function YouTubeOfficialChatBridge({stream, onEvent, onStatus}: Props) {
   const [videoId, setVideoId] = useState<string | null>(() => youtubeVideoId(stream.channel));
+  // 増やすとライブ動画IDの解決をやり直す。
+  const [resolveAttempt, setResolveAttempt] = useState(0);
+  // 増やすとチャットのページ(WebView)を作り直す。
+  const [pageEpoch, setPageEpoch] = useState(0);
+  const resolveFailuresRef = useRef(0);
+  const pageFailuresRef = useRef(0);
+  const pageFailedRef = useRef(false);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    resolveFailuresRef.current = 0;
+    pageFailuresRef.current = 0;
+    pageFailedRef.current = false;
+  }, [stream.channel]);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,21 +65,66 @@ export function YouTubeOfficialChatBridge({stream, onEvent, onStatus}: Props) {
       };
     }
     setVideoId(null);
+    const retryLater = () => {
+      clearRetryTimer();
+      retryTimerRef.current = setTimeout(() => {
+        retryTimerRef.current = null;
+        setResolveAttempt(attempt => attempt + 1);
+      }, chatReconnectDelayMs(officialChatRetryBaseMs, resolveFailuresRef.current));
+      resolveFailuresRef.current += 1;
+    };
     resolveLiveYouTubeVideoID(stream.channel)
       .then(resolved => {
-        if (!cancelled) {
-          setVideoId(resolved);
+        if (cancelled) {
+          return;
+        }
+        setVideoId(resolved);
+        if (resolved) {
+          resolveFailuresRef.current = 0;
+        } else {
+          onStatus('YouTube公式チャット待機中');
+          retryLater();
         }
       })
       .catch(() => {
         if (!cancelled) {
           onStatus('YouTube公式チャット待機中');
+          retryLater();
         }
       });
     return () => {
       cancelled = true;
+      clearRetryTimer();
     };
-  }, [onStatus, stream.channel]);
+  }, [clearRetryTimer, onStatus, resolveAttempt, stream.channel]);
+
+  // 回線が戻ったら、待っている再試行(動画IDの解決・チャットのページの読み込み)をすぐ行う。
+  useEffect(() => onNetworkRestored(() => {
+    if (!retryTimerRef.current) {
+      return;
+    }
+    clearRetryTimer();
+    if (pageFailedRef.current) {
+      pageFailedRef.current = false;
+      setPageEpoch(epoch => epoch + 1);
+    } else {
+      setResolveAttempt(attempt => attempt + 1);
+    }
+  }), [clearRetryTimer]);
+
+  useEffect(() => clearRetryTimer, [clearRetryTimer]);
+
+  const handlePageError = useCallback(() => {
+    onStatus('YouTube公式チャット再接続中');
+    pageFailedRef.current = true;
+    clearRetryTimer();
+    retryTimerRef.current = setTimeout(() => {
+      retryTimerRef.current = null;
+      pageFailedRef.current = false;
+      setPageEpoch(epoch => epoch + 1);
+    }, chatReconnectDelayMs(officialChatRetryBaseMs, pageFailuresRef.current));
+    pageFailuresRef.current += 1;
+  }, [clearRetryTimer, onStatus]);
 
   if (!videoId) {
     return null;
@@ -62,6 +134,7 @@ export function YouTubeOfficialChatBridge({stream, onEvent, onStatus}: Props) {
 
   return (
     <WebView
+      key={`${videoId}:${pageEpoch}`}
       source={source}
       userAgent={desktopUserAgent}
       javaScriptEnabled
@@ -74,6 +147,8 @@ export function YouTubeOfficialChatBridge({stream, onEvent, onStatus}: Props) {
         if (!message) {
           return;
         }
+        // 監視の開始やコメントが届いた = ページを読み込めている。失敗の回数を戻す。
+        pageFailuresRef.current = 0;
         if (message.type === 'status') {
           if (message.message) {
             onStatus(message.message);
@@ -95,7 +170,7 @@ export function YouTubeOfficialChatBridge({stream, onEvent, onStatus}: Props) {
           message.superInfo,
         ));
       }}
-      onError={() => onStatus('YouTube公式チャット再接続中')}
+      onError={handlePageError}
       style={styles.hiddenWebView}
     />
   );
