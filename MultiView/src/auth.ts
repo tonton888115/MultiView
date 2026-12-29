@@ -4,6 +4,7 @@ import {secureRandomString} from './secureRandom';
 import type {StreamItem} from './types';
 import {fetchWithTimeout} from './network';
 import {fetchTwitcastingMovieId} from './twitcasting';
+import {parseQueryString, parseURLParts} from './urlParts';
 
 // Android の fetch には既定のタイムアウトが無く、応答の無い接続で永久に待つことがある。
 const authRequestTimeoutMs = 30000;
@@ -216,22 +217,23 @@ export function nextDeviceOAuthPollInterval(
 }
 
 export function isOAuthRedirectForPending(pending: PendingOAuth, rawUrl: string): boolean {
-  try {
-    const actual = new URL(rawUrl);
-    if (actual.protocol !== 'multiview:') {
-      return false;
-    }
-    const expected = new URL(pending.redirectURI);
-    if (expected.protocol === 'multiview:') {
-      return actual.hostname === expected.hostname && normalizedPath(actual.pathname) === normalizedPath(expected.pathname);
-    }
-    // Kick/Twitch first land on an HTTPS bridge page which forwards to this
-    // canonical custom-scheme callback. The provider redirect itself therefore
-    // cannot be compared byte-for-byte with the URL delivered to the app.
-    return actual.hostname === `${pending.service}-oauth` && normalizedPath(actual.pathname) === '/';
-  } catch {
+  // アプリの global.URL(React Native の簡易版)は multiview:// の hostname を常に '' と返すので、
+  // 自前で読む(urlParts.ts)。
+  const actual = parseURLParts(rawUrl);
+  if (!actual || actual.protocol !== 'multiview:') {
     return false;
   }
+  const expected = parseURLParts(pending.redirectURI);
+  if (!expected) {
+    return false;
+  }
+  if (expected.protocol === 'multiview:') {
+    return actual.hostname === expected.hostname && normalizedPath(actual.pathname) === normalizedPath(expected.pathname);
+  }
+  // Kick/Twitch first land on an HTTPS bridge page which forwards to this
+  // canonical custom-scheme callback. The provider redirect itself therefore
+  // cannot be compared byte-for-byte with the URL delivered to the app.
+  return actual.hostname === `${pending.service}-oauth` && normalizedPath(actual.pathname) === '/';
 }
 
 export function serviceLabel(service: OAuthService): string {
@@ -1026,15 +1028,17 @@ function saveToken(auth: AuthState, service: OAuthService, token: OAuthToken): A
 
 function callbackValues(rawUrl: string): Record<string, string> {
   const output: Record<string, string> = {};
-  const url = new URL(rawUrl);
-  url.searchParams.forEach((value, key) => {
+  // React Native の URL は # の後ろを最初の / で切り、値を 2 つ目の = で切るので自前で読む。
+  const url = parseURLParts(rawUrl);
+  if (!url) {
+    return output;
+  }
+  url.query.forEach((value, key) => {
     output[key] = value;
   });
-  if (url.hash.startsWith('#')) {
-    new URLSearchParams(url.hash.slice(1)).forEach((value, key) => {
-      output[key] = value;
-    });
-  }
+  parseQueryString(url.hash).forEach((value, key) => {
+    output[key] = value;
+  });
   return output;
 }
 

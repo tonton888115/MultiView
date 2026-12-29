@@ -1,6 +1,7 @@
 import {AppSettings, NetworkType, PlaybackQuality, PlaybackSource, PlatformId, StreamItem} from './types';
 import {fetchWithTimeout} from './network';
 import {isYouTubeHost} from './streamURL';
+import {parseURLParts} from './urlParts';
 
 export const mobileUserAgent =
   'Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36';
@@ -397,13 +398,17 @@ export function youtubeVideoId(raw: string): string | null {
   }
   const normalized = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://youtube.com/${trimmed}`;
   try {
-    const url = new URL(normalized);
-    const host = url.hostname.replace(/^www\./, '').toLowerCase();
+    // global.URL(React Native の簡易版)は URL のどこかに @ があると hostname を取り違える。
+    const url = parseURLParts(normalized);
+    if (!url) {
+      return null;
+    }
+    const host = url.hostname.replace(/^www\./, '');
     const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
     if (host === 'youtu.be' && /^[A-Za-z0-9_-]{11}$/.test(parts[0] ?? '')) {
       return parts[0];
     }
-    const v = url.searchParams.get('v');
+    const v = url.query.get('v');
     if (isYouTubeHost(host) && v && /^[A-Za-z0-9_-]{11}$/.test(v)) {
       return v;
     }
@@ -474,8 +479,10 @@ export async function resolveLiveYouTubeVideoID(raw: string): Promise<string | n
 
 export function liveResolutionURL(raw: string): string | null {
   const trimmed = raw.trim();
-  try {
-    const url = new URL(trimmed);
+  // global.URL(React Native の簡易版)は https://www.youtube.com/@name の hostname を 'name' と返し、
+  // スキームのない値でも例外にならないので、自前で読む。スキームのない値(@handle など)は下で扱う。
+  const url = parseURLParts(trimmed);
+  if (url) {
     if (isYouTubeHost(url.hostname)) {
       const parts = url.pathname.split('/').filter(Boolean);
       if (parts[0]?.startsWith('@')) {
@@ -487,8 +494,6 @@ export function liveResolutionURL(raw: string): string | null {
     if (url.protocol === 'http:' || url.protocol === 'https:') {
       return null;
     }
-  } catch {
-    // Plain handles are handled below.
   }
   const path = youtubeChannelPath(trimmed);
   const [kind, id] = path.split('/');
