@@ -280,6 +280,9 @@ export function webFallbackScript(blockAds: boolean, platform: PlatformId) {
         });
         // 再生を始める前に、アプリの音量・ミュートを当てる。
         applyMvVolume();
+        // アプリが一時停止を送っている間(同じ配信を拡大表示している間のセルなど)は再生し直さない。
+        // 再生し直すと、拡大表示の音と二重に鳴る。
+        if (window.__mvPaused) return;
         document.querySelectorAll('video').forEach(function(media){
           try { var p = media.play && media.play(); if (p && p.catch) p.catch(function(){}); } catch(e) {}
         });
@@ -351,9 +354,11 @@ export function webFallbackScript(blockAds: boolean, platform: PlatformId) {
     }
     ${platform === 'twitcasting' ? 'setInterval(focusTwitCastingPlayer, 2000);' : ''}
     window.mvPlay=function(){
+      window.__mvPaused=false;
       document.querySelectorAll('video,audio').forEach(function(media){try{var p=media.play&&media.play();if(p&&p.catch)p.catch(function(){});}catch(e){}});
     };
     window.mvPause=function(){
+      window.__mvPaused=true;
       document.querySelectorAll('video,audio').forEach(function(media){try{media.pause();}catch(e){}});
     };
     window.mvSetVolume=function(v){
