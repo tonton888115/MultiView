@@ -2,6 +2,9 @@
 // twitcasting.tv オリジン上の same-origin fetch で streamserver.php と cookie を取得し、
 // NativeHlsPlayer(ExoPlayer) に必要な Cookie ヘッダーを RN 側へ渡す。
 
+import {fetchWithTimeout} from './network';
+import {mobileUserAgent} from './playback';
+
 export const TWITCASTING_STREAM_PRIORITY = ['medium', 'high', 'low', 'base', 'mobilesource', 'main'] as const;
 
 export function pickTwitcastingHlsUrl(streams: Record<string, any> | null | undefined): string | null {
@@ -58,4 +61,40 @@ export function twitcastingSessionScript(channel: string): string {
   attempt();
   true;
 })();`;
+}
+
+// 配信(movie)の ID。コメントの受信(chat.ts)と送信(auth.ts)の両方が使う。
+// frontendapi の users/{id}/latest-movie は 2026-10 時点で全ユーザー HTTP 400(code 3013)。
+// 再生と同じ streamserver.php の movie.id を正とし、ダメなら watch ページの data-movie-id。
+export async function fetchTwitcastingMovieId(channel: string, timeoutMs = 10000): Promise<string> {
+  const headers = {'User-Agent': mobileUserAgent, Referer: `https://twitcasting.tv/${channel}`};
+  try {
+    const response = await fetchWithTimeout(
+      `https://twitcasting.tv/streamserver.php?target=${encodeURIComponent(channel)}&mode=client&player=pc_web`,
+      {headers: {...headers, Accept: 'application/json'}},
+      timeoutMs,
+    );
+    const id = movieIdValue((await response.json())?.movie?.id);
+    if (id) {
+      return id;
+    }
+  } catch {
+    // watch ページへ
+  }
+  const response = await fetchWithTimeout(`https://twitcasting.tv/${encodeURIComponent(channel)}`, {headers}, timeoutMs);
+  const id = (await response.text()).match(/data-movie-id=["'](\d+)["']/)?.[1];
+  if (!id) {
+    throw new Error('ツイキャス配信IDを取得できません');
+  }
+  return id;
+}
+
+function movieIdValue(value: unknown): string | null {
+  if (typeof value === 'string' && value.trim()) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    return String(value);
+  }
+  return null;
 }
