@@ -3,11 +3,17 @@ import TestRenderer, {act} from 'react-test-renderer';
 import {View} from 'react-native';
 import {useReorderDrag} from '../useReorderDrag';
 
-type Props = {index: number; count: number; columns: number; onMove: (index: number, target: number) => void};
-const cellLayout = {width: 300, height: 100};
+type Props = {
+  index: number;
+  count: number;
+  columns: number;
+  onMove: (index: number, target: number) => void;
+  cellLayout?: {width: number; height: number};
+};
+const halfCellLayout = {width: 300, height: 100};
 const onInteract = () => undefined;
 
-function Cell({index, count, columns, onMove}: Props) {
+function Cell({index, count, columns, onMove, cellLayout = halfCellLayout}: Props) {
   const {panHandlers, reordering} = useReorderDrag({index, count, columns, cellLayout, onMove, onInteract});
   return <View testID={reordering ? 'dragging' : 'idle'} {...panHandlers} />;
 }
@@ -89,5 +95,42 @@ describe('useReorderDrag', () => {
       handle.props.onResponderMove(touchEvent(10, 0, 310, 0));
     });
     expect(moves).toEqual([[0, 1]]);
+  });
+
+  // 2列の表示で4本のとき: 0・1 が上の段に並び、2・3 は全幅(縦も2倍)で下へ縦に積まれる。
+  //   [0][1]
+  //   [  2  ]
+  //   [  3  ]
+  function dragOnce(index: number, cellLayout: {width: number; height: number}, dy: number, dx = 0) {
+    const moves: Array<[number, number]> = [];
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <Cell index={index} count={4} columns={2} cellLayout={cellLayout} onMove={(from, to) => moves.push([from, to])} />,
+      );
+    });
+    const handle = renderer.root.findByType(View);
+    act(() => {
+      handle.props.onResponderGrant(touchEvent(1000, 1000, 1000, 1000));
+    });
+    act(() => {
+      handle.props.onResponderMove(touchEvent(1000 + dy, 1000, 1000 + dx, 1000));
+    });
+    act(() => {
+      handle.props.onResponderRelease(touchEvent(1000 + dy, 1000 + dy, 1000 + dx, 1000 + dx));
+    });
+    return moves;
+  }
+
+  it('drops the top-right grid cell into the full-width row right below it, not at the bottom', () => {
+    expect(dragOnce(1, halfCellLayout, 110)).toEqual([[1, 2]]);
+  });
+
+  it('lifts the bottom full-width grid cell one row up to the row right above it, not to the top-right', () => {
+    expect(dragOnce(3, {width: 600, height: 200}, -210)).toEqual([[3, 2]]);
+  });
+
+  it('does not reorder full-width grid cells by moving sideways', () => {
+    expect(dragOnce(2, {width: 600, height: 200}, 0, 320)).toEqual([]);
   });
 });
