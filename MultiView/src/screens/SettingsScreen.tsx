@@ -1,4 +1,4 @@
-import React, {useCallback, useState} from 'react';
+import React, {useCallback, useRef, useState} from 'react';
 import {Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {WebView} from 'react-native-webview';
@@ -12,6 +12,7 @@ import {
   type AuthState,
   type OAuthService,
   type PendingDeviceOAuth,
+  type ServiceAuthConfig,
 } from '../auth';
 import {clearAllWebData, clearCookiesForDomain} from '../NativeWebData';
 import {mobileUserAgent} from '../playback';
@@ -222,8 +223,31 @@ function AuthServicePanel({
   const state = auth[service];
   const label = serviceLabel(service);
   const sessionUsable = hasUsableAuthSession(auth, service);
-  const setConfig = (patch: Partial<typeof state.config>) => {
-    void onAuth(updateAuthConfig(auth, service, patch), auth, [service]).catch(() => undefined);
+  // 入力中の値。保存(暗号化して書き込み)は非同期で、終わってから auth が更新される。
+  // 保存済みの値を入力欄にそのまま渡すと、保存が打鍵に追いつかない間は表示が遅れ、
+  // 先の保存が終わった時点で入力欄が古い値へ戻って、その間に打った文字が消える。
+  // 保存が残っている間は入力中の値を表示し、全部終わったら保存済みの値へ戻す
+  // (保存に失敗した時は保存済みの値が見える)。
+  const [draftConfig, setDraftConfig] = useState<ServiceAuthConfig | null>(null);
+  const draftConfigRef = useRef<ServiceAuthConfig | null>(null);
+  const pendingSavesRef = useRef(0);
+  const config = draftConfig ?? state.config;
+  const setConfig = (patch: Partial<ServiceAuthConfig>) => {
+    // 前の保存が終わる前に別の欄を変えても、その欄の変更を古い値で上書きしないよう、
+    // 入力中の値に重ねて保存する。
+    const nextConfig = {...(draftConfigRef.current ?? state.config), ...patch};
+    draftConfigRef.current = nextConfig;
+    setDraftConfig(nextConfig);
+    pendingSavesRef.current += 1;
+    void onAuth(updateAuthConfig(auth, service, nextConfig), auth, [service])
+      .catch(() => undefined)
+      .finally(() => {
+        pendingSavesRef.current -= 1;
+        if (pendingSavesRef.current === 0) {
+          draftConfigRef.current = null;
+          setDraftConfig(null);
+        }
+      });
   };
   const logout = () => {
     void onAuth(signOut(auth, service), auth, [service]).catch(() => undefined);
@@ -261,7 +285,7 @@ function AuthServicePanel({
         </View>
       )}
       <TextInput
-        value={state.config.clientId}
+        value={config.clientId}
         onChangeText={value => setConfig({clientId: value})}
         autoCapitalize="none"
         autoCorrect={false}
@@ -271,7 +295,7 @@ function AuthServicePanel({
       />
       {service === 'kick' && (
         <TextInput
-          value={state.config.clientSecret ?? ''}
+          value={config.clientSecret ?? ''}
           onChangeText={value => setConfig({clientSecret: value})}
           autoCapitalize="none"
           autoCorrect={false}
@@ -283,7 +307,7 @@ function AuthServicePanel({
       )}
       {service !== 'youtube' && service !== 'twitch' && (
         <TextInput
-          value={state.config.redirectURI}
+          value={config.redirectURI}
           onChangeText={value => setConfig({redirectURI: value})}
           autoCapitalize="none"
           autoCorrect={false}
