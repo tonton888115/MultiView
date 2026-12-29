@@ -548,6 +548,7 @@ function startYouTubeChat(stream: StreamItem, emit: Emit, status: Status): ChatC
         'YouTubeチャット初期化タイムアウト',
       );
       let continuation = session.continuation;
+      let continuedPages = 0;
       status('YouTubeコメント接続済み');
       const poll = async () => {
         if (stopped) {
@@ -559,19 +560,37 @@ function startYouTubeChat(stream: StreamItem, emit: Emit, status: Status): ChatC
             // 停止後に届いた応答を、破棄済みの overlay キュー/gift registry へ戻さない。
             return;
           }
-          failures = 0;
-          continuation = page.continuation ?? continuation;
+          let delivered = false;
           page.events.forEach(event => {
             if (!seen.has(event.id)) {
               seen.add(event.id);
+              delivered = true;
               emit(event);
             }
           });
+          if (page.continuation) {
+            continuedPages += 1;
+          }
+          if (delivered || continuedPages >= 2) {
+            // 新しいコメントが届いたか、続けて取れている時だけ失敗回数を戻す。終わったチャットで
+            // 初期化直後の 1 ページ目だけ取れて次で終わる繰り返しの時は戻さず、間隔を延ばす。
+            failures = 0;
+          }
           if (seen.size > youtubeChatSeenLimit) {
             const keep = Array.from(seen).slice(-youtubeChatSeenKeep);
             seen.clear();
             keep.forEach(id => seen.add(id));
           }
+          if (!page.continuation) {
+            // 次の continuation が無い = チャットが終わった(配信終了など)。古い continuation を
+            // 投げ続けても同じ応答が返るだけで、同じチャンネルの次の配信にも移れない。
+            // 初期化からやり直し、連続する間は間隔を延ばす(受信できた扱いにはしない)。
+            status('YouTubeライブチャット待機中');
+            timer = setTimeout(run, chatReconnectDelayMs(youtubeChatReconnectMs, failures));
+            failures += 1;
+            return;
+          }
+          continuation = page.continuation;
           timer = setTimeout(poll, youtubeOfficialChatActive(stream.id) ? youtubeChatPollWhileOfficialMs : page.timeoutMs);
         } catch {
           if (stopped) {
@@ -747,7 +766,8 @@ async function fetchYouTubeChatPage(session: YouTubeChatSession, continuation: s
   const json = await response.json();
   const live = json?.continuationContents?.liveChatContinuation;
   const events = youtubeChatEventsFromAction(json);
-  const next = continuationFromList(live?.continuations) ?? findLiveChatContinuation(json) ?? continuation;
+  // 応答に次の continuation が無ければ undefined を返す(呼び出し側で初期化からやり直す)。
+  const next = continuationFromList(live?.continuations) ?? findLiveChatContinuation(json) ?? undefined;
   const timeoutMs = youtubeChatPollDelayMs(timeoutFromContinuations(live?.continuations));
   return {events, continuation: next, timeoutMs};
 }
