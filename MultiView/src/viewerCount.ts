@@ -15,7 +15,12 @@ const niconicoCurrentViewerKeys = ['currentViewers', 'currentViewerCount', 'curr
 const youtubeViewerFetchTimeoutMs = 30000;
 const youtubePlayerViewerFetchTimeoutMs = 8000;
 
-export async function fetchViewerCount(stream: StreamItem): Promise<number | null> {
+// 配信していないことを配信サービスがはっきり答えた時の値(null は「分からない」)。
+// 視聴者数のバッジは、null では最後の数を残し、これでは消す。
+export const viewerCountOffline = 'offline' as const;
+export type ViewerCountResult = number | null | typeof viewerCountOffline;
+
+export async function fetchViewerCount(stream: StreamItem): Promise<ViewerCountResult> {
   switch (stream.platform) {
     case 'kick':
       return fetchKickViewerCount(stream.channel);
@@ -30,18 +35,22 @@ export async function fetchViewerCount(stream: StreamItem): Promise<number | nul
   }
 }
 
-async function fetchKickViewerCount(rawChannel: string): Promise<number | null> {
+async function fetchKickViewerCount(rawChannel: string): Promise<ViewerCountResult> {
   const channel = rawChannel.trim().replace(/^@+/, '').split(/[/?#\s]/)[0];
   const response = await fetchWithTimeout(`https://kick.com/api/v2/channels/${encodeURIComponent(channel)}`, {
     headers: {'User-Agent': desktopUserAgent, Accept: 'application/json'},
   }, 10000);
   const json = await response.json();
+  if (json && typeof json === 'object' && json.livestream === null) {
+    // チャンネルはあり、配信中の枠が無い(配信が終わった)。
+    return viewerCountOffline;
+  }
   return json?.livestream
     ? numberFromKeys(json.livestream, ['viewer_count', 'viewerCount', 'viewers', 'viewersCount', 'currentViewers'])
     : null;
 }
 
-async function fetchTwitchViewerCount(rawChannel: string): Promise<number | null> {
+async function fetchTwitchViewerCount(rawChannel: string): Promise<ViewerCountResult> {
   const channel = rawChannel.trim().replace(/^[@#]+/, '').split(/[/?#\s]/)[0].toLowerCase();
   const response = await fetchWithTimeout('https://gql.twitch.tv/gql', {
     method: 'POST',
@@ -57,7 +66,12 @@ async function fetchTwitchViewerCount(rawChannel: string): Promise<number | null
     }),
   }, 10000);
   const json = await response.json();
-  return toNumber(json?.data?.user?.stream?.viewersCount);
+  const user = json?.data?.user;
+  if (user && typeof user === 'object' && user.stream === null) {
+    // ユーザーはいて、配信していない(配信が終わった)。
+    return viewerCountOffline;
+  }
+  return toNumber(user?.stream?.viewersCount);
 }
 
 async function fetchYouTubeViewerCount(rawChannel: string): Promise<number | null> {
