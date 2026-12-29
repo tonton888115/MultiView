@@ -1,5 +1,5 @@
 import {desktopUserAgent, mobileUserAgent, resolveLiveYouTubeVideoID, webStreamURL, youtubeVideoId} from './playback';
-import {fetchWithTimeout} from './network';
+import {fetchWithTimeout, onNetworkRestored} from './network';
 import {kickFilterText, kickTokens, makeChatEvent, parseTwitchTags, textTokens, twitchTokens} from './danmaku';
 import {isDanmakuEnabled} from './danmakuQueue';
 import {kickHostTarget, reportRaid, twitchRaidTarget} from './raidFollow';
@@ -154,15 +154,29 @@ function startTwitchChat(stream: StreamItem, emit: Emit, status: Status): ChatCl
     };
     socket.onclose = () => {
       if (!stopped) {
-        retryTimer = setTimeout(connect, chatReconnectDelayMs(3000, failures));
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          connect();
+        }, chatReconnectDelayMs(3000, failures));
         failures += 1;
       }
     };
   };
+  // 回線断の間に伸びた再接続の待ちを、回線が戻ったら打ち切ってすぐ繋ぎ直す。
+  const unsubscribeRestore = onNetworkRestored(() => {
+    if (stopped || !retryTimer) {
+      return;
+    }
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    failures = 0;
+    connect();
+  });
   connect();
   return {
     stop: () => {
       stopped = true;
+      unsubscribeRestore();
       if (retryTimer) {
         clearTimeout(retryTimer);
       }
@@ -273,7 +287,10 @@ function startKickChat(stream: StreamItem, emit: Emit, status: Status): ChatClie
       return;
     }
     clearTimers();
-    retryTimer = setTimeout(connect, chatReconnectDelayMs(delayMs, failures));
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      connect();
+    }, chatReconnectDelayMs(delayMs, failures));
     failures += 1;
   };
   const watchClose = (ws: WebSocket) => {
@@ -389,10 +406,20 @@ function startKickChat(stream: StreamItem, emit: Emit, status: Status): ChatClie
       scheduleReconnect(5000);
     }
   }
+  // 回線断の間に伸びた再接続の待ちを、回線が戻ったら打ち切ってすぐ繋ぎ直す。
+  const unsubscribeRestore = onNetworkRestored(() => {
+    if (stopped || !retryTimer) {
+      return;
+    }
+    clearTimers();
+    failures = 0;
+    connect();
+  });
   connect();
   return {
     stop: () => {
       stopped = true;
+      unsubscribeRestore();
       clearTimers();
       socket?.close();
     },
@@ -553,8 +580,11 @@ function startYouTubeChat(stream: StreamItem, emit: Emit, status: Status): ChatC
   // 続けて「チャットが終わった」応答を受けた回数。新しいコメントが届くまで戻さない(初期化のたびに
   // 数ページ取れてから終わる繰り返しでも、間隔を延ばすため)。
   let endedInARow = 0;
+  // 失敗のあとの再試行を待っている間だけ true(コメントの取得の合間や、チャットが終わった後の待ちは false)。
+  let waitingAfterFailure = false;
 
   const run = async () => {
+    waitingAfterFailure = false;
     try {
       status('YouTubeチャット初期化中');
       const session = await withTimeout(
@@ -614,6 +644,7 @@ function startYouTubeChat(stream: StreamItem, emit: Emit, status: Status): ChatC
           }
           status('YouTubeコメント再接続中');
           timer = setTimeout(run, chatReconnectDelayMs(youtubeChatReconnectMs, failures));
+          waitingAfterFailure = true;
           failures += 1;
         }
       };
@@ -622,14 +653,27 @@ function startYouTubeChat(stream: StreamItem, emit: Emit, status: Status): ChatC
       status('YouTubeライブチャット待機中');
       if (!stopped) {
         timer = setTimeout(run, chatReconnectDelayMs(5000, failures));
+        waitingAfterFailure = true;
         failures += 1;
       }
     }
   };
+  // 回線断の間に伸びた再接続の待ちを、回線が戻ったら打ち切ってすぐ繋ぎ直す。
+  const unsubscribeRestore = onNetworkRestored(() => {
+    if (stopped || !waitingAfterFailure) {
+      return;
+    }
+    if (timer) {
+      clearTimeout(timer);
+    }
+    failures = 0;
+    run();
+  });
   run();
   return {
     stop: () => {
       stopped = true;
+      unsubscribeRestore();
       if (timer) {
         clearTimeout(timer);
       }
@@ -930,7 +974,10 @@ function startTwitCastingChat(stream: StreamItem, emit: Emit, status: Status): C
   let failures = 0;
   const channel = cleanChannel(stream.channel);
   const retry = () => {
-    retryTimer = setTimeout(connect, chatReconnectDelayMs(5000, failures));
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      connect();
+    }, chatReconnectDelayMs(5000, failures));
     failures += 1;
   };
   const connect = async () => {
@@ -962,10 +1009,21 @@ function startTwitCastingChat(stream: StreamItem, emit: Emit, status: Status): C
       }
     }
   };
+  // 回線断の間に伸びた再接続の待ちを、回線が戻ったら打ち切ってすぐ繋ぎ直す。
+  const unsubscribeRestore = onNetworkRestored(() => {
+    if (stopped || !retryTimer) {
+      return;
+    }
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    failures = 0;
+    connect();
+  });
   connect();
   return {
     stop: () => {
       stopped = true;
+      unsubscribeRestore();
       if (retryTimer) {
         clearTimeout(retryTimer);
       }
