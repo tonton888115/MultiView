@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Modal, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {WebView} from 'react-native-webview';
-import {postStreamComment, type AuthCommit, type AuthState} from '../auth';
+import {CommentDroppedError, postStreamComment, type AuthCommit, type AuthState} from '../auth';
 import {chatURL, desktopUserAgent, mobileUserAgent} from '../playback';
 import {injectWebComment} from '../webInject';
 import {appSafeAreaEdges, focusedPaneLayout} from '../layout';
@@ -122,7 +122,7 @@ export function FocusModal({
         if (!isCurrent()) {
           return;
         }
-        if (posted || !chatRef.current) {
+        if (posted || !chatRef.current || error instanceof CommentDroppedError) {
           setCommentStatus(error instanceof Error ? error.message : String(error));
           return;
         }

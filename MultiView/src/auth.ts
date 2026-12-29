@@ -709,6 +709,10 @@ async function postKick(
   return nextAuth;
 }
 
+// コメントは届いたが、サービスがチャットに載せなかった(AutoMod・フォロワー限定など)。
+// Web チャットへ入力し直しても同じ理由で断られるので、呼び出し側は入力し直さない。
+export class CommentDroppedError extends Error {}
+
 async function postTwitch(
   auth: AuthState,
   channel: string,
@@ -747,6 +751,17 @@ async function postTwitch(
   if (!send.ok) {
     const body = await send.text().catch(() => '');
     throw new Error(body.trim() || `Twitchコメント送信に失敗しました HTTP ${send.status}`);
+  }
+  // Send Chat Message は、チャットに載らなかった時(AutoMod・フォロワー限定・スローモード・
+  // 同じ文の連投など)も HTTP 200 で data[0].is_sent: false と drop_reason を返す。
+  // 200 だけを見て「送信しました」にすると、載っていないコメントを送れたことにしてしまう。
+  const sendJson = await send.json().catch(() => null);
+  const result = Array.isArray(sendJson?.data) ? sendJson.data[0] : undefined;
+  if (result?.is_sent === false) {
+    const reason = stringValue(result?.drop_reason?.message) ?? stringValue(result?.drop_reason?.code);
+    throw new CommentDroppedError(reason
+      ? `Twitchのチャットに載りませんでした: ${reason}`
+      : 'Twitchのチャットに載りませんでした');
   }
   return nextAuth;
 }

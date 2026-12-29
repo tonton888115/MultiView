@@ -1,4 +1,5 @@
 import {
+  CommentDroppedError,
   authStatus,
   completeOAuthRedirect,
   createOAuthURLSingleFlight,
@@ -627,6 +628,50 @@ describe('auth lifecycle', () => {
 
     expect(onAuthUpdated).toHaveBeenCalledTimes(1);
     expect(onAuthUpdated.mock.calls[0][0].twitch.token).toBeUndefined();
+  });
+
+  // Send Chat Message は、チャットに載らなかったコメントも HTTP 200 + is_sent: false で返す。
+  it('チャットに載らなかった(is_sent: false)コメントを送信できたことにしない', async () => {
+    globalThis.fetch = jest.fn()
+      .mockResolvedValueOnce(response({data: [{id: 'broadcaster-1'}]}))
+      .mockResolvedValueOnce(response({
+        data: [{
+          message_id: '',
+          is_sent: false,
+          drop_reason: {code: 'followers_only_mode', message: 'This room is in followers-only mode.'},
+        }],
+      })) as typeof fetch;
+    const auth = twitchAuth({accessToken: 'access', expiresAt: Date.now() + 3600_000, userID: 'user-1'});
+    const stream: StreamItem = {id: 'twitch:test', platform: 'twitch', channel: 'test'};
+
+    await expect(postStreamComment(auth, stream, 'hello'))
+      .rejects.toThrow('Twitchのチャットに載りませんでした: This room is in followers-only mode.');
+  });
+
+  it('理由の文が無くても、載らなかったコメントは失敗にする', async () => {
+    globalThis.fetch = jest.fn()
+      .mockResolvedValueOnce(response({data: [{id: 'broadcaster-1'}]}))
+      .mockResolvedValueOnce(response({data: [{message_id: '', is_sent: false, drop_reason: {code: 'msg_duplicate'}}]})) as typeof fetch;
+    const auth = twitchAuth({accessToken: 'access', expiresAt: Date.now() + 3600_000, userID: 'user-1'});
+    const stream: StreamItem = {id: 'twitch:test', platform: 'twitch', channel: 'test'};
+
+    await expect(postStreamComment(auth, stream, 'hello'))
+      .rejects.toThrow('Twitchのチャットに載りませんでした: msg_duplicate');
+    // Web チャットへ入力し直さないよう、呼び出し側が見分けられる種類の失敗にする
+    globalThis.fetch = jest.fn()
+      .mockResolvedValueOnce(response({data: [{id: 'broadcaster-1'}]}))
+      .mockResolvedValueOnce(response({data: [{message_id: '', is_sent: false, drop_reason: {code: 'msg_duplicate'}}]})) as typeof fetch;
+    await expect(postStreamComment(auth, stream, 'hello')).rejects.toBeInstanceOf(CommentDroppedError);
+  });
+
+  it('載ったコメント(is_sent: true)はそのまま成功にする', async () => {
+    globalThis.fetch = jest.fn()
+      .mockResolvedValueOnce(response({data: [{id: 'broadcaster-1'}]}))
+      .mockResolvedValueOnce(response({data: [{message_id: 'm-1', is_sent: true}]})) as typeof fetch;
+    const auth = twitchAuth({accessToken: 'access', expiresAt: Date.now() + 3600_000, userID: 'user-1'});
+    const stream: StreamItem = {id: 'twitch:test', platform: 'twitch', channel: 'test'};
+
+    await expect(postStreamComment(auth, stream, 'hello')).resolves.toBe(auth);
   });
 });
 

@@ -33,6 +33,7 @@ import {
   openURL,
   pollTwitchDeviceToken,
   pollYouTubeDeviceToken,
+  CommentDroppedError,
   postStreamComment,
   requestTwitchDeviceCode,
   requestYouTubeDeviceCode,
@@ -1119,7 +1120,7 @@ export const StreamCell = React.memo(function StreamCell({
         scheduleCommentClose();
       })
       .catch(error => {
-        if (webCommentRef.current) {
+        if (webCommentRef.current && !(error instanceof CommentDroppedError)) {
           webCommentRef.current(text);
           setCommentStatus('Webチャット入力を試行しました（未確認）');
           return;
