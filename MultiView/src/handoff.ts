@@ -1,3 +1,4 @@
+import {cleanChannel, streamKey} from './playback';
 import {platformIds} from './platforms';
 import {AppSettings, LayoutMode, PlatformId, StreamItem} from './types';
 
@@ -75,11 +76,26 @@ export function handoffURL(streams: StreamItem[], layout: LayoutMode): string {
 }
 
 // 知らないサービスや空のチャンネルは捨てる(iOS の HandoffPayload.streamItems と同じ)。
+// Android の視聴タブは streamKey(サービス:チャンネル、小文字、Twitch などは先頭@なし)を id にするため、
+// 同じ id になるもの(iOS では UUID で別のタブとして持てる "Foo" と "foo"、"@foo" と "foo" など)は
+// 最初の1つだけ残す。重なったまま渡すと、同じ id のタブが2つ並んで同じ配信を二重に再生し、
+// 片方を消すと両方消え、保存された一覧にも重なったまま残る。先頭@を除くと空になるチャンネルも捨てる。
 function validStreams(entries: Array<{platform?: unknown; channel?: unknown}>): Array<Pick<StreamItem, 'platform' | 'channel'>> {
+  const seen = new Set<string>();
   return entries
     .filter(entry => platformIds.includes(entry.platform as PlatformId))
     .map(entry => ({platform: entry.platform as PlatformId, channel: typeof entry.channel === 'string' ? entry.channel.trim() : ''}))
-    .filter(entry => entry.channel.length > 0);
+    .filter(entry => {
+      if (cleanChannel(entry.channel, entry.platform).length === 0) {
+        return false;
+      }
+      const key = streamKey(entry.platform, entry.channel);
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    });
 }
 
 export function decodeHandoff(raw: string): {streams: Array<Pick<StreamItem, 'platform' | 'channel'>>; settings: Partial<AppSettings>} {
