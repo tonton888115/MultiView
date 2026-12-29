@@ -72,14 +72,33 @@ export function parseTwitchTags(raw: string): Record<string, string> {
     if (eq <= 0) {
       return;
     }
-    tags[pair.slice(0, eq)] = pair
-      .slice(eq + 1)
-      .replace(/\\s/g, ' ')
-      .replace(/\\:/g, ';')
-      .replace(/\\r/g, '\r')
-      .replace(/\\n/g, '\n');
+    tags[pair.slice(0, eq)] = unescapeTwitchTagValue(pair.slice(eq + 1));
   });
   return tags;
+}
+
+// IRCv3 のタグ値のエスケープを 1 文字ずつ戻す(\: → ; / \s → 空白 / \\ → \ / \r / \n、
+// それ以外の \X は X、末尾の \ は捨てる)。置換を順に重ねると「\\s」(\ と s)が空白に化け、
+// 「\\」も 1 つに戻らない。
+function unescapeTwitchTagValue(raw: string): string {
+  if (!raw.includes('\\')) {
+    return raw;
+  }
+  let out = '';
+  for (let index = 0; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (char !== '\\') {
+      out += char;
+      continue;
+    }
+    index += 1;
+    if (index >= raw.length) {
+      break;
+    }
+    const next = raw[index];
+    out += next === ':' ? ';' : next === 's' ? ' ' : next === 'r' ? '\r' : next === 'n' ? '\n' : next;
+  }
+  return out;
 }
 
 export function kickTokens(content: string): DanmakuToken[] {
