@@ -538,6 +538,9 @@ function startYouTubeChat(stream: StreamItem, emit: Emit, status: Status): ChatC
   const seen = new Set<string>();
   const videoId = youtubeVideoId(stream.channel);
   let failures = 0;
+  // 続けて「チャットが終わった」応答を受けた回数。新しいコメントが届くまで戻さない(初期化のたびに
+  // 数ページ取れてから終わる繰り返しでも、間隔を延ばすため)。
+  let endedInARow = 0;
 
   const run = async () => {
     try {
@@ -565,15 +568,16 @@ function startYouTubeChat(stream: StreamItem, emit: Emit, status: Status): ChatC
             if (!seen.has(event.id)) {
               seen.add(event.id);
               delivered = true;
+              endedInARow = 0;
               emit(event);
             }
           });
           if (page.continuation) {
             continuedPages += 1;
           }
-          if (delivered || continuedPages >= 2) {
-            // 新しいコメントが届いたか、続けて取れている時だけ失敗回数を戻す。終わったチャットで
-            // 初期化直後の 1 ページ目だけ取れて次で終わる繰り返しの時は戻さず、間隔を延ばす。
+          if (page.continuation && (delivered || continuedPages >= 2)) {
+            // 続きのあるページで、新しいコメントが届いたか、続けて取れている時だけ失敗回数を戻す。
+            // 終わったチャットの間隔は endedInARow で延ばす(こちらはコメントが届くまで戻さない)。
             failures = 0;
           }
           if (seen.size > youtubeChatSeenLimit) {
@@ -586,8 +590,8 @@ function startYouTubeChat(stream: StreamItem, emit: Emit, status: Status): ChatC
             // 投げ続けても同じ応答が返るだけで、同じチャンネルの次の配信にも移れない。
             // 初期化からやり直し、連続する間は間隔を延ばす(受信できた扱いにはしない)。
             status('YouTubeライブチャット待機中');
-            timer = setTimeout(run, chatReconnectDelayMs(youtubeChatReconnectMs, failures));
-            failures += 1;
+            timer = setTimeout(run, chatReconnectDelayMs(youtubeChatReconnectMs, Math.max(failures, endedInARow)));
+            endedInARow += 1;
             return;
           }
           continuation = page.continuation;

@@ -183,6 +183,32 @@ describe('chat reconnect loops back off instead of hammering a dead endpoint', (
     expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(40);
   });
 
+  it('YouTube: an ended chat that first returns a few continuation pages still backs off', async () => {
+    const liveChatHTML = '<script>ytcfg.set({"INNERTUBE_API_KEY":"key"});</script>"continuation":"C1"';
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('https://www.youtube.com/youtubei/v1/live_chat/get_live_chat')) {
+        const continuation = JSON.parse(String(init?.body)).continuation as string;
+        // 初期化のたびに C1 → C2 → C3 と続きのあるページが 2 つ返り、C3 で終わる(コメントは無い)。
+        const json = continuation === 'C3'
+          ? {continuationContents: {liveChatContinuation: {actions: []}}}
+          : {continuationContents: {liveChatContinuation: {
+            continuations: [{invalidationContinuationData: {
+              continuation: `C${Number(continuation.slice(1)) + 1}`,
+              timeoutMs: 1000,
+            }}],
+          }}};
+        return {ok: true, status: 200, json: async () => json, text: async () => ''};
+      }
+      return {ok: true, status: 200, text: async () => liveChatHTML, json: async () => ({})};
+    });
+    globalThis.fetch = fetchMock as any;
+    const client = startChatClient(stream('youtube', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'), settings, () => undefined, () => undefined);
+    await advance(tenMinutes);
+    client.stop();
+    // 終わりのページの前に失敗回数を戻すと、毎回 3.5 秒の間隔のまま繰り返す(10 分で 400 回ほど)。
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(80);
+  });
+
   it('YouTube: a quiet live chat keeps following the newest continuation without re-initialising', async () => {
     const liveChatHTML = '<script>ytcfg.set({"INNERTUBE_API_KEY":"key"});</script>"continuation":"C1"';
     const posted: string[] = [];
