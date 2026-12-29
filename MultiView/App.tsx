@@ -3,10 +3,8 @@ import {
   Alert,
   AppState,
   BackHandler,
-  LayoutAnimation,
   Platform,
   ScrollView,
-  PanResponder,
   Pressable,
   StatusBar,
   StyleSheet,
@@ -54,6 +52,7 @@ import {
 } from './src/auth';
 import {decodeHandoff} from './src/handoff';
 import {makeStream} from './src/playback';
+import {useReorderDrag} from './src/useReorderDrag';
 import type {AppSettings, HandoffImporter, NiconicoCommentSender, PlatformId, Source, StreamItem, TabId} from './src/types';
 import {setRaidHandler} from './src/raidFollow';
 import {startPlaybackService, stopPlaybackService} from './src/playbackService';
@@ -1044,10 +1043,6 @@ const StreamCell = React.memo(function StreamCell({
   const [commentStatus, setCommentStatus] = useState('');
   const [cellLayout, setCellLayout] = useState({width: 0, height: 0});
   const [webViewerCount, setWebViewerCount] = useState<number | null>(null);
-  // 並び替えドラッグ中のセルだけ持ち上げスタイルを当てる(iOSのドラッグ影に相当)。
-  const [reordering, setReordering] = useState(false);
-  const dragOriginRef = useRef(index);
-  const dragCurrentRef = useRef(index);
   const webCommentRef = useRef<((text: string) => void) | null>(null);
   const niconicoCommentRef = useRef<NiconicoCommentSender | null>(null);
   // 送信成功後にコメントバーを閉じるタイマー。アンマウント後の setState を防ぐため
@@ -1080,48 +1075,15 @@ const StreamCell = React.memo(function StreamCell({
       setCommentOpen(false);
     }
   }, [viewMode]);
-  const updateDragTarget = useCallback(
-    (dx: number, dy: number) => {
-      showChrome();
-      const rowHeight = Math.max(80, cellLayout.height || 0);
-      const colWidth = Math.max(80, cellLayout.width || 0);
-      const rowDelta = Math.round(dy / rowHeight);
-      const colDelta = columns > 1 ? Math.round(dx / colWidth) : 0;
-      const target = Math.max(0, Math.min(count - 1, dragOriginRef.current + rowDelta * columns + colDelta));
-      if (target !== dragCurrentRef.current) {
-        // 即時スワップだと入れ替わりが視認できない。state 変更前に LayoutAnimation を
-        // 仕込み、周囲のセルがスライドして場所を空ける動きにする。
-        LayoutAnimation.configureNext(
-          LayoutAnimation.create(200, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity),
-        );
-        onMove(dragCurrentRef.current, target);
-        dragCurrentRef.current = target;
-      }
-    },
-    [cellLayout.height, cellLayout.width, columns, count, onMove, showChrome],
-  );
-  const reorderResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: () => {
-          showChrome();
-          dragOriginRef.current = index;
-          dragCurrentRef.current = index;
-          setReordering(true);
-        },
-        onPanResponderMove: (_, gesture) => updateDragTarget(gesture.dx, gesture.dy),
-        onPanResponderRelease: (_, gesture) => {
-          updateDragTarget(gesture.dx, gesture.dy);
-          setReordering(false);
-        },
-        onPanResponderTerminate: () => {
-          setReordering(false);
-        },
-      }),
-    [index, showChrome, updateDragTarget],
-  );
+  // 並び替えドラッグ中のセルだけ持ち上げスタイルを当てる(iOSのドラッグ影に相当)。
+  const {panHandlers: reorderHandlers, reordering} = useReorderDrag({
+    index,
+    count,
+    columns,
+    cellLayout,
+    onMove,
+    onInteract: showChrome,
+  });
   const submitComment = useCallback(() => {
     const text = commentText.trim();
     if (!text) {
@@ -1228,7 +1190,7 @@ const StreamCell = React.memo(function StreamCell({
                 </TouchableOpacity>
               </View>
               <VolumeOverlay stream={stream} volume={volume} color={info.color} onVolume={onVolume} onInteract={showChrome} />
-              <View style={styles.reorderHandle} {...reorderResponder.panHandlers}>
+              <View style={styles.reorderHandle} {...reorderHandlers}>
                 <Text style={styles.reorderIcon}>≡</Text>
               </View>
             </View>
