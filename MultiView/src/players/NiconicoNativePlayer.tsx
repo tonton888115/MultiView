@@ -8,6 +8,7 @@ import {desktopUserAgent, effectiveQuality, mobileUserAgent, webStreamURL} from 
 import type {AppSettings, NiconicoCommentSender, StreamItem} from '../types';
 import {isAdBlockedURL} from '../adblock';
 import {webFallbackScript} from '../webInject';
+import {useWebMediaControl} from '../useWebMediaControl';
 import {niconicoOriginURL, niconicoPostCommentScript, niconicoQuality, niconicoSessionScript, niconicoSupportPresentation} from '../niconico';
 import {niconicoCommentStyle, pushNiconicoComment} from '../niconicoComments';
 import {publishGiftEvent} from '../giftEvents';
@@ -300,6 +301,15 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
     (request: {url?: string}) => !(blockWebAds && isAdBlockedURL(request.url)),
     [blockWebAds],
   );
+  // 公式ページで再生している間も、音量・ミュートを効かせる(ページを読み込むたびに送り直す)。
+  const webFallbackRef = useRef<WebView>(null);
+  const reapplyWebMedia = useWebMediaControl(
+    webFallbackRef,
+    !sessionEndedMessage && shouldUseOfficialWebFallback ? `niconico-web:${reloadKey}` : null,
+    volume,
+    muted,
+    paused,
+  );
   const handleFallbackMessage = useCallback(
     (event: WebViewMessageEvent) => {
       try {
@@ -395,6 +405,7 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
       <>
         {sessionWebView}
         <WebView
+          ref={webFallbackRef}
           key={`niconico-web:${reloadKey}`}
           source={{uri: webStreamURL(stream)}}
           userAgent={mobileUserAgent}
@@ -408,6 +419,7 @@ export const NiconicoNativePlayer = React.memo(function NiconicoNativePlayer({
           injectedJavaScript={fallbackInjectionScript}
           onShouldStartLoadWithRequest={handleShouldStartLoad}
           onMessage={handleFallbackMessage}
+          onLoadEnd={reapplyWebMedia}
           style={sharedStyles.webPlayer}
         />
         <DanmakuOverlay stream={stream} settings={settings} active={viewingActive} />

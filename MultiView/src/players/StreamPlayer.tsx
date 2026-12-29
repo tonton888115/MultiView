@@ -8,6 +8,7 @@ import {effectiveQuality, mobileUserAgent, resolvePlaybackSource, youtubeIframeH
 import type {AppSettings, NiconicoCommentSender, PlaybackSource, StreamItem} from '../types';
 import {isAdBlockedURL} from '../adblock';
 import {injectWebComment, webFallbackScript} from '../webInject';
+import {useWebMediaControl} from '../useWebMediaControl';
 import {isNetworkKnownOffline, onNetworkRestored, useQualityNetworkType} from '../network';
 import {autoReloadBackoffMs, nativeSourceRecoveryDelayForAttempt, networkRestoreGraceMs, nextAutoReloadAttempt, shouldRecoverNativeSource, shouldReloadCellOnViewActivation, shouldReloadOnViewActivation, youtubeUpgradeDelayForAttempt} from '../sessionRecovery';
 import type {PlayerHealth} from '../sessionRecovery';
@@ -398,27 +399,14 @@ export const StreamPlayer = React.memo(function StreamPlayer({
     return () => onWebCommentBridge(null);
   }, [onWebCommentBridge, source, stream.platform]);
 
-  useEffect(() => {
-    if (!source || source.kind === 'native') {
-      return;
-    }
-    const effectiveVolume = muted ? 0 : volume;
-    const command = `
-      (function(){
-        try { window.mvSetVolume && window.mvSetVolume(${effectiveVolume}); } catch(e) {}
-        try { ${paused ? 'window.mvPause && window.mvPause();' : 'window.mvPlay && window.mvPlay();'} } catch(e) {}
-        try {
-          document.querySelectorAll('video,audio').forEach(function(media){
-            media.muted=${effectiveVolume <= 0};
-            media.volume=${effectiveVolume};
-            ${paused ? 'media.pause();' : 'var p=media.play&&media.play(); if(p&&p.catch)p.catch(function(){});'}
-          });
-        } catch(e) {}
-      })();
-      true;
-    `;
-    webRef.current?.injectJavaScript(command);
-  }, [source, paused, muted, volume]);
+  // Web ページ(公式ページ・YouTube iframe)で再生しているときの音量・ミュート。ページを読み込むたびに送り直す。
+  const reapplyWebMedia = useWebMediaControl(
+    webRef,
+    source && source.kind !== 'native' ? source : null,
+    volume,
+    muted,
+    paused,
+  );
 
   if (stream.platform === 'niconico') {
     return (
@@ -489,6 +477,7 @@ export const StreamPlayer = React.memo(function StreamPlayer({
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         setSupportMultipleWindows={false}
+        onLoadEnd={reapplyWebMedia}
         style={sharedStyles.webPlayer}
       />
     );
@@ -511,6 +500,7 @@ export const StreamPlayer = React.memo(function StreamPlayer({
           injectedJavaScript={fallbackInjectionScript}
           onShouldStartLoadWithRequest={handleShouldStartLoad}
           onMessage={handleWebMessage}
+          onLoadEnd={reapplyWebMedia}
           style={sharedStyles.webPlayer}
         />
         {source.kind === 'error' && <PlayerBadge source={source} status={source.reason} warning />}

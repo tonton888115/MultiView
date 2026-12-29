@@ -277,12 +277,30 @@ export function webFallbackScript(blockAds: boolean, platform: PlatformId) {
           media.style.setProperty('object-fit','contain','important');
           media.setAttribute('playsinline','');
           media.setAttribute('webkit-playsinline','');
+        });
+        // 再生を始める前に、アプリの音量・ミュートを当てる。
+        applyMvVolume();
+        document.querySelectorAll('video').forEach(function(media){
           try { var p = media.play && media.play(); if (p && p.catch) p.catch(function(){}); } catch(e) {}
         });
       } catch(e) {}
     }
     `
         : ''
+    }
+    // アプリが最後に指定した音量(mvSetVolume)。ページが後から作る映像・音声
+    // (読み込み後にプレイヤーが作る video など)にも同じ音量・ミュートを当てる。
+    function applyMvVolume(){
+      if (typeof window.__mvVolume !== 'number') return;
+      var n = window.__mvVolume;
+      try {
+        document.querySelectorAll('video,audio').forEach(function(media){
+          try {
+            if (media.muted !== (n <= 0)) media.muted = n <= 0;
+            if (media.volume !== n) media.volume = n;
+          } catch(e) {}
+        });
+      } catch(e) {}
     }
     function tame(){
       try {
@@ -291,6 +309,7 @@ export function webFallbackScript(blockAds: boolean, platform: PlatformId) {
           media.setAttribute('webkit-playsinline','');
         });
       } catch(e) {}
+      applyMvVolume();
       ${platform === 'twitcasting' ? 'focusTwitCastingPlayer();' : ''}
       ${
         blockAds
@@ -338,8 +357,8 @@ export function webFallbackScript(blockAds: boolean, platform: PlatformId) {
       document.querySelectorAll('video,audio').forEach(function(media){try{media.pause();}catch(e){}});
     };
     window.mvSetVolume=function(v){
-      var n=Math.max(0,Math.min(1,+v||0));
-      document.querySelectorAll('video,audio').forEach(function(media){try{media.muted=n<=0;media.volume=n;}catch(e){}});
+      window.__mvVolume=Math.max(0,Math.min(1,+v||0));
+      applyMvVolume();
     };
     true;
   })();
