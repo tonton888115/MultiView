@@ -840,7 +840,11 @@ export function youtubeChatEventsFromAction(action: any): ChatEvent[] {
 
 function youtubeRendererToEvent(renderer: any): ChatEvent | null {
   const id = stringValue(renderer.id) ?? `youtube:${Date.now()}:${Math.random()}`;
-  const author = runsText(renderer.authorName?.runs) || stringValue(renderer.authorName?.simpleText);
+  // メンバーシップのギフト購入(liveChatSponsorshipsGiftPurchaseAnnouncementRenderer)は、送った人と
+  // 「〇件のメンバーシップをギフト」の文を header.liveChatSponsorshipsHeaderRenderer の中に持つ。
+  const sponsorshipsHeader = renderer.header?.liveChatSponsorshipsHeaderRenderer;
+  const authorName = renderer.authorName ?? sponsorshipsHeader?.authorName;
+  const author = runsText(authorName?.runs) || stringValue(authorName?.simpleText);
   const stickerLabel = stringValue(renderer.sticker?.accessibility?.accessibilityData?.label)
     ?? stringValue(renderer.sticker?.accessibility?.label)
     ?? stringValue(renderer.sticker?.label);
@@ -857,6 +861,7 @@ function youtubeRendererToEvent(renderer: any): ChatEvent | null {
     renderer.subtext,
     renderer.bodyText,
     renderer.text,
+    sponsorshipsHeader?.primaryText,
   ];
   textObjects.forEach(value => {
     tokens.push(...youtubeTextObjectToTokens(value));
@@ -867,6 +872,8 @@ function youtubeRendererToEvent(renderer: any): ChatEvent | null {
   const text = tokensText(tokens);
   const superInfo = youtubeTextObjectText(renderer.purchaseAmountText)
     ?? youtubeTextObjectText(renderer.headerPrimaryText)
+    ?? youtubeTextObjectText(sponsorshipsHeader?.primaryText)
+    ?? (sponsorshipsHeader ? 'メンバーシップギフト' : undefined)
     ?? (renderer.liveChatSponsorshipsHeaderRenderer ? 'メンバー加入' : undefined);
   if (!text.trim() && !superInfo) {
     return null;
