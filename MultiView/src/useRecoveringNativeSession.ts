@@ -24,6 +24,9 @@ export function useRecoveringNativeSession(identityKey: string) {
   // 1回の障害で2回作り直さない(試行回数を二重に消費しない)。
   const lastImmediateRestartAtRef = useRef(0);
   const mountedRef = useRef(true);
+  // まとめた通知のあとの確認(下の beginReconnect を参照)。
+  const coalescedRestartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const beginReconnectRef = useRef<(immediate: boolean) => void>(() => undefined);
 
   const setUseWebFallback = useCallback((next: boolean) => {
     useWebFallbackRef.current = next;
@@ -40,6 +43,7 @@ export function useRecoveringNativeSession(identityKey: string) {
   const clearWatchdogs = useCallback(() => {
     clearTimer(connectWatchdogRef);
     clearTimer(stallWatchdogRef);
+    clearTimer(coalescedRestartTimerRef);
   }, [clearTimer]);
 
   const beginReconnect = useCallback((immediate: boolean) => {
@@ -56,7 +60,22 @@ export function useRecoveringNativeSession(identityKey: string) {
       // 同じ障害の重複通知はまとめる。予約済みの再接続は消さずに残す(ここで消してから
       // 抜けると、再接続が1つも無いまま止まる)。
       const now = Date.now();
-      if (now - lastImmediateRestartAtRef.current < sessionRestartDedupeMs) {
+      const sinceLastRestart = now - lastImmediateRestartAtRef.current;
+      if (sinceLastRestart < sessionRestartDedupeMs) {
+        // ただし、作り直した直後の新しいセッションが本当にもう一度失敗した通知かもしれない
+        // (呼び出し側はもうプレイヤーを外している)。捨てるだけだと再接続が1つも残らず止まる
+        // ので、窓が明けた時に、新しいセッションの接続の見張りも予約済みの再接続も無ければ
+        // 作り直す。重複通知だった場合は、新しいセッションの接続の見張りが動いているか、
+        // 再生 URL を受け取った・再生が始まった時点でこの確認が消えるので、作り直しを重ねない。
+        if (!coalescedRestartTimerRef.current) {
+          coalescedRestartTimerRef.current = setTimeout(() => {
+            coalescedRestartTimerRef.current = null;
+            if (!mountedRef.current || connectWatchdogRef.current || reconnectTimerRef.current) {
+              return;
+            }
+            beginReconnectRef.current(true);
+          }, sessionRestartDedupeMs - sinceLastRestart);
+        }
         return;
       }
       lastImmediateRestartAtRef.current = now;
@@ -90,6 +109,7 @@ export function useRecoveringNativeSession(identityKey: string) {
       setSessionReloadTick(tick => tick + 1);
     }, sessionRetryDelayMs(attempt));
   }, [clearTimer, clearWatchdogs, setUseWebFallback]);
+  beginReconnectRef.current = beginReconnect;
 
   const scheduleReconnect = useCallback(() => {
     beginReconnect(false);
@@ -107,6 +127,7 @@ export function useRecoveringNativeSession(identityKey: string) {
   const markSessionResolved = useCallback(() => {
     clearTimer(connectWatchdogRef);
     clearTimer(reconnectTimerRef);
+    clearTimer(coalescedRestartTimerRef);
     waitingForNetworkRef.current = false;
     setUseWebFallback(false);
   }, [clearTimer, setUseWebFallback]);
