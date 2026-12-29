@@ -8,6 +8,7 @@ import {effectiveQuality, mobileUserAgent, webStreamURL} from '../playback';
 import type {AppSettings, StreamItem} from '../types';
 import {isAdBlockedURL} from '../adblock';
 import {webFallbackScript} from '../webInject';
+import {useWebMediaControl} from '../useWebMediaControl';
 import {twitcastingSessionScript} from '../twitcasting';
 import {useQualityNetworkType} from '../network';
 import {useRecoveringNativeSession} from '../useRecoveringNativeSession';
@@ -134,6 +135,15 @@ export const TwitcastingNativePlayer = React.memo(function TwitcastingNativePlay
     (request: {url?: string}) => !(blockWebAds && isAdBlockedURL(request.url)),
     [blockWebAds],
   );
+  // 公式ページで再生している間も、音量・ミュートを効かせる(ページを読み込むたびに送り直す)。
+  const webFallbackRef = useRef<WebView>(null);
+  const reapplyWebMedia = useWebMediaControl(
+    webFallbackRef,
+    renderWebFallback ? `twitcasting-web:${channel}:${reloadKey}:${sessionReloadTick}` : null,
+    volume,
+    muted,
+    paused,
+  );
   const handleFallbackMessage = useCallback(
     (event: WebViewMessageEvent) => {
       try {
@@ -218,6 +228,7 @@ export const TwitcastingNativePlayer = React.memo(function TwitcastingNativePlay
       <>
         {sessionWebView}
         <WebView
+          ref={webFallbackRef}
           key={`twitcasting-web:${channel}:${reloadKey}:${sessionReloadTick}`}
           source={{uri: webStreamURL(stream)}}
           userAgent={mobileUserAgent}
@@ -231,6 +242,7 @@ export const TwitcastingNativePlayer = React.memo(function TwitcastingNativePlay
           injectedJavaScript={fallbackInjectionScript}
           onShouldStartLoadWithRequest={handleShouldStartLoad}
           onMessage={handleFallbackMessage}
+          onLoadEnd={reapplyWebMedia}
           style={sharedStyles.webPlayer}
         />
         <DanmakuOverlay stream={stream} settings={settings} active={viewingActive} />
