@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Animated, AppState, StyleSheet, Text} from 'react-native';
 import type {StreamItem} from '../types';
-import {fetchViewerCount} from '../viewerCount';
+import {fetchViewerCount, viewerCountOffline} from '../viewerCount';
 import {chromeAutoHideDelayMs} from '../useAutoHidingChrome';
 
 export const ViewerCountBadge = React.memo(function ViewerCountBadge({
@@ -81,10 +81,18 @@ export const ViewerCountBadge = React.memo(function ViewerCountBadge({
       inFlight = true;
       fetchViewerCount(stream)
         .then(value => {
-          if (!cancelled && value != null) {
-            setCount(value);
-            reveal();
+          if (cancelled || value == null) {
+            return;
           }
+          if (value === viewerCountOffline) {
+            // 配信が終わった。前の数を出し続けない。
+            clearHideTimer();
+            opacity.setValue(0);
+            setCount(null);
+            return;
+          }
+          setCount(value);
+          reveal();
         })
         .catch(() => {
           // Keep the last known count, including values bridged from a YouTube WebView.
@@ -115,7 +123,7 @@ export const ViewerCountBadge = React.memo(function ViewerCountBadge({
       clearInterval(timer);
       subscription.remove();
     };
-  }, [active, reveal, stream]);
+  }, [active, clearHideTimer, opacity, reveal, stream]);
 
   if (count == null || count < 0) {
     return null;
