@@ -453,7 +453,9 @@ async function fetchKickChannelInfo(channel: string): Promise<{chatroomId: strin
 
 // Pusher / Centrifugo どちらの経路でも公式 envelope の {event, data} は同じ。
 function handleKickEvent(eventName: string, payload: any, emit: Emit, channel: string) {
-  if (/host|raid/i.test(eventName)) {
+  // 外へのレイド(ホスト)は、チャット欄を移す ChatMoveToSupportedChannelEvent で届く(移動先は hosted)。
+  // 名前に host / raid を含まないので、iOS(KickPlayer.handleKickEvent)と同じく名前で拾う。
+  if (/host|raid|chatmovetosupportedchannel/i.test(eventName)) {
     const target = kickHostTarget(payload);
     if (target) {
       reportRaid('kick', target, channel);
