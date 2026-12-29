@@ -679,11 +679,11 @@ iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000
 <div id="err"></div>
 <script src="https://www.youtube.com/iframe_api"></script>
 <script>
-var player=null,READY=false,AUDIO=false,VOL=0,hasPlayedOnce=false;
+var player=null,READY=false,AUDIO=false,VOL=0,hasPlayedOnce=false,PAUSED=false;
 function apply(){
   if(!player||!READY)return;
   try{
-    player.playVideo();
+    if(PAUSED){player.pauseVideo();}else{player.playVideo();}
     if(AUDIO){player.unMute();player.setVolume(VOL);}else{player.mute();}
   }catch(e){}
 }
@@ -700,17 +700,17 @@ window.onYouTubeIframeAPIReady=function(){
     events:{
       onReady:function(){READY=true;apply();},
       onStateChange:function(e){
-        if(e.data===YT.PlayerState.PLAYING){hasPlayedOnce=true;return;}
-        if(!hasPlayedOnce&&(e.data===YT.PlayerState.UNSTARTED||e.data===YT.PlayerState.CUED||e.data===YT.PlayerState.PAUSED)){
-          setTimeout(function(){try{e.target.playVideo();}catch(x){}},250);
+        if(e.data===YT.PlayerState.PLAYING){hasPlayedOnce=true;if(PAUSED){try{e.target.pauseVideo();}catch(x){}}return;}
+        if(!hasPlayedOnce&&!PAUSED&&(e.data===YT.PlayerState.UNSTARTED||e.data===YT.PlayerState.CUED||e.data===YT.PlayerState.PAUSED)){
+          setTimeout(function(){if(PAUSED)return;try{e.target.playVideo();}catch(x){}},250);
         }
       },
       onError:function(e){showError(e.data);}
     }
   });
 };
-window.mvPlay=function(){apply();};
-window.mvPause=function(){try{player&&player.pauseVideo();}catch(e){}};
+window.mvPlay=function(){PAUSED=false;apply();};
+window.mvPause=function(){PAUSED=true;try{player&&player.pauseVideo();}catch(e){}};
 window.mvSetVolume=function(v){var n=Math.max(0,Math.min(1,+v||0));VOL=Math.round(n*100);AUDIO=VOL>0;apply();};
 </script>
 </body>
