@@ -20,6 +20,10 @@ export const VolumeOverlay = React.memo(function VolumeOverlay({
   mode?: 'cell' | 'focus';
 }) {
   const [height, setHeight] = useState(0);
+  // 線(つまみが動く範囲)の位置。つまみは線の高さに対する割合で描くので、触れた位置も
+  // 線に対して読む。外枠の高さで読むと、上下の余白と ♪ の分だけ指とつまみがずれ、
+  // つまみに触れただけで音量が変わる(0% のつまみに触れると約 2 割の音が出る)。
+  const [track, setTrack] = useState<{y: number; height: number} | null>(null);
   // ドラッグ中はこのオーバーレイ内だけで描画し、親(Appルートのvolumes state)への
   // 反映は間引く。以前はmove毎に全画面再レンダー+AsyncStorage書込が走っていた。
   // 音量の音への追従は~100ms間隔で体感十分。
@@ -75,16 +79,18 @@ export const VolumeOverlay = React.memo(function VolumeOverlay({
 
   const updateFromY = useCallback(
     (locationY: number) => {
-      if (height <= 0) {
+      const top = track && track.height > 0 ? track.y : 0;
+      const range = track && track.height > 0 ? track.height : height;
+      if (range <= 0) {
         return;
       }
       onInteract?.();
-      const next = 1 - Math.max(0, Math.min(height, locationY)) / height;
+      const next = 1 - Math.max(0, Math.min(range, locationY - top)) / range;
       dragValueRef.current = next;
       setDragVolume(next);
       throttledCommit(next);
     },
-    [height, onInteract, throttledCommit],
+    [height, onInteract, throttledCommit, track],
   );
   const endDrag = useCallback(() => {
     if (commitTimerRef.current) {
@@ -119,7 +125,10 @@ export const VolumeOverlay = React.memo(function VolumeOverlay({
       {/* 中の線・つまみ・♪ は触れる対象にしない。React Native の locationY は触れた要素から測るため、
           つまみ(15px)などの上で触れると、その子要素の上端からの値になって音量が跳ぶ
           (つまみを掴むと 100% 近くになる)。外側のこの View を常に触れた要素にする。 */}
-      <View style={styles.volumeTrack} pointerEvents="none">
+      <View
+        style={styles.volumeTrack}
+        pointerEvents="none"
+        onLayout={event => setTrack({y: event.nativeEvent.layout.y, height: event.nativeEvent.layout.height})}>
         <View style={[styles.volumeLevel, {height: `${Math.round(displayVolume * 100)}%`, backgroundColor: color}]} />
         <View style={[styles.volumeThumb, {bottom: `${Math.round(displayVolume * 100)}%`}]} />
       </View>
