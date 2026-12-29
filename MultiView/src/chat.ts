@@ -13,6 +13,7 @@ import {
   parseCentrifugoFrames,
 } from './kickRealtime';
 import {subscribeNiconicoComments} from './niconicoComments';
+import {fetchTwitcastingMovieId} from './twitcasting';
 import type {AppSettings, ChatEvent, DanmakuToken, PlatformId, StreamItem} from './types';
 
 export type ChatClient = {
@@ -904,7 +905,7 @@ function startTwitCastingChat(stream: StreamItem, emit: Emit, status: Status): C
   const connect = async () => {
     try {
       status('ツイキャスコメント接続中');
-      const movieId = await fetchTwitCastingMovieId(channel);
+      const movieId = await fetchTwitcastingMovieId(channel);
       const wsURL = await fetchTwitCastingSubscribeURL(movieId, channel);
       if (stopped) {
         return;
@@ -940,31 +941,6 @@ function startTwitCastingChat(stream: StreamItem, emit: Emit, status: Status): C
       socket?.close();
     },
   };
-}
-
-// frontendapi の users/{id}/latest-movie は 2026-10 時点で全ユーザー HTTP 400(code 3013)。
-// 再生と同じ streamserver.php の movie.id を正とし、ダメなら watch ページの data-movie-id。
-async function fetchTwitCastingMovieId(channel: string): Promise<string> {
-  const headers = {'User-Agent': mobileUserAgent, Referer: `https://twitcasting.tv/${channel}`};
-  try {
-    const response = await fetchWithTimeout(
-      `https://twitcasting.tv/streamserver.php?target=${encodeURIComponent(channel)}&mode=client&player=pc_web`,
-      {headers: {...headers, Accept: 'application/json'}},
-      10000,
-    );
-    const id = stringValue((await response.json())?.movie?.id);
-    if (id) {
-      return id;
-    }
-  } catch {
-    // watch ページへ
-  }
-  const response = await fetchWithTimeout(`https://twitcasting.tv/${encodeURIComponent(channel)}`, {headers}, 10000);
-  const id = regexGroup(await response.text(), /data-movie-id=["'](\d+)["']/);
-  if (!id) {
-    throw new Error('ツイキャス配信IDを取得できません');
-  }
-  return id;
 }
 
 async function fetchTwitCastingSubscribeURL(movieId: string, channel: string): Promise<string> {

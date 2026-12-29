@@ -629,3 +629,67 @@ describe('auth lifecycle', () => {
     expect(onAuthUpdated.mock.calls[0][0].twitch.token).toBeUndefined();
   });
 });
+
+describe('TwitCasting comment posting', () => {
+  function twitcastingAuth(): AuthState {
+    return {
+      ...defaultAuthState,
+      twitcasting: {
+        config: {...defaultAuthState.twitcasting.config, clientId: 'tc-client'},
+        token: {accessToken: 'tc-token', expiresAt: Date.now() + 3600_000},
+      },
+    };
+  }
+
+  // frontendapi の users/{id}/latest-movie は 2026-10 から全ユーザー HTTP 400(code 3013)。
+  // 受信側(chat.ts)と同じく streamserver.php の movie.id で送信先の配信を決める。
+  it('finds the movie through streamserver.php instead of the retired latest-movie endpoint', async () => {
+    const fetchMock = jest.fn(async (url: string) => {
+      if (url.startsWith('https://frontendapi.twitcasting.tv/')) {
+        return response({error: {code: 3013, message: 'Bad Request'}}, false, 400);
+      }
+      if (url.startsWith('https://twitcasting.tv/streamserver.php')) {
+        return response({movie: {id: 812345678, live: true}});
+      }
+      if (url === 'https://apiv2.twitcasting.tv/movies/812345678/comments') {
+        return response({comment: {id: '1'}}, true, 201);
+      }
+      return response({}, false, 404);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const auth = twitcastingAuth();
+    const stream: StreamItem = {id: 'twitcasting:caster', platform: 'twitcasting', channel: 'caster'};
+
+    await expect(postStreamComment(auth, stream, 'こんにちは')).resolves.toBe(auth);
+
+    const urls = fetchMock.mock.calls.map(call => call[0]);
+    expect(urls.some(url => url.startsWith('https://frontendapi.twitcasting.tv/'))).toBe(false);
+    expect(urls[0]).toBe('https://twitcasting.tv/streamserver.php?target=caster&mode=client&player=pc_web');
+    expect(fetchMock).toHaveBeenLastCalledWith('https://apiv2.twitcasting.tv/movies/812345678/comments', expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({Authorization: 'Bearer tc-token'}),
+      body: JSON.stringify({comment: 'こんにちは', sns: 'none'}),
+    }));
+  });
+
+  it('falls back to the watch page movie id when streamserver.php has none', async () => {
+    const fetchMock = jest.fn(async (url: string) => {
+      if (url.startsWith('https://twitcasting.tv/streamserver.php')) {
+        return response({movie: {}});
+      }
+      if (url === 'https://twitcasting.tv/caster') {
+        return response('<div data-movie-id="700000001"></div>');
+      }
+      if (url === 'https://apiv2.twitcasting.tv/movies/700000001/comments') {
+        return response({}, true, 201);
+      }
+      return response({}, false, 404);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const stream: StreamItem = {id: 'twitcasting:caster', platform: 'twitcasting', channel: 'caster'};
+
+    await postStreamComment(twitcastingAuth(), stream, 'hi');
+
+    expect(fetchMock).toHaveBeenLastCalledWith('https://apiv2.twitcasting.tv/movies/700000001/comments', expect.anything());
+  });
+});

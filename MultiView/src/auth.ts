@@ -3,6 +3,7 @@ import {cleanChannel, desktopUserAgent, liveResolutionURL, mobileUserAgent, yout
 import {secureRandomString} from './secureRandom';
 import type {StreamItem} from './types';
 import {fetchWithTimeout} from './network';
+import {fetchTwitcastingMovieId} from './twitcasting';
 
 // Android の fetch には既定のタイムアウトが無く、応答の無い接続で永久に待つことがある。
 const authRequestTimeoutMs = 30000;
@@ -726,15 +727,9 @@ async function postTwitcasting(
   onAuthUpdated?: (nextAuth: AuthState) => void | Promise<void>,
 ): Promise<AuthState> {
   const {auth: nextAuth, token} = await authorizedToken(auth, 'twitcasting', onAuthUpdated);
-  const user = serviceChannelSlug(channel);
-  const latest = await fetchWithTimeout(`https://frontendapi.twitcasting.tv/users/${encodeURIComponent(user)}/latest-movie`, {
-    headers: {Accept: 'application/json', 'User-Agent': mobileUserAgent},
-  }, authRequestTimeoutMs);
-  const latestJson = await latest.json().catch(() => ({}));
-  const movieID = stringValue(latestJson?.movie?.id);
-  if (!latest.ok || !movieID) {
-    throw new Error(errorDescription(latestJson, `ツイキャス配信IDを取得できません HTTP ${latest.status}`));
-  }
+  // 配信 ID はコメントの受信と同じ方法で取る。以前の frontendapi の latest-movie は
+  // 2026-10 から全ユーザーで HTTP 400 になり、送信が毎回「配信IDを取得できません」で失敗していた。
+  const movieID = await fetchTwitcastingMovieId(serviceChannelSlug(channel), authRequestTimeoutMs);
   const send = await fetchWithTimeout(`https://apiv2.twitcasting.tv/movies/${encodeURIComponent(movieID)}/comments`, {
     method: 'POST',
     headers: {
