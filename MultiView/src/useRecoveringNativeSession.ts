@@ -111,6 +111,16 @@ export function useRecoveringNativeSession(identityKey: string) {
     setUseWebFallback(false);
   }, [clearTimer, setUseWebFallback]);
 
+  // 番組の終了や、公式ページでしか見られないと分かったとき。ネイティブのプレイヤーはもう外すので、
+  // そのプレイヤーの停止(buffering など)で仕掛けた見張りも含めて全部止める。残すと後から発火して
+  // 視聴セッションを作り直し、終了の表示や公式ページでの再生を消してしまう。
+  const markSessionFinished = useCallback(() => {
+    clearWatchdogs();
+    clearTimer(reconnectTimerRef);
+    waitingForNetworkRef.current = false;
+    setUseWebFallback(false);
+  }, [clearTimer, clearWatchdogs, setUseWebFallback]);
+
   const handlePlayerStatus = useCallback((type: string, message: string, paused: boolean) => {
     if (type === 'error' || message === 'ended') {
       restartSessionNow();
@@ -187,6 +197,7 @@ export function useRecoveringNativeSession(identityKey: string) {
     restartSessionNow,
     startSessionWatchdog,
     markSessionResolved,
+    markSessionFinished,
     handlePlayerStatus,
   };
 }
