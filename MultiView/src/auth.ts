@@ -392,6 +392,35 @@ export function mergeAuthMaintenanceSnapshot(
 }
 
 /**
+ * Run one maintenance pass and hand each snapshot to `commit` merged into the
+ * latest state. One pass can update the same service twice (Twitch: the hourly
+ * validate saves a new expiry, then the refresh saves new tokens), so the
+ * comparison base advances to the snapshot just handed over. Comparing every
+ * snapshot with the state from before the pass made the second Twitch update
+ * look like a concurrent change and dropped the refreshed access/refresh token.
+ */
+export async function runAuthMaintenance(
+  readCurrent: () => AuthState,
+  commit: (merged: AuthState, current: AuthState) => Promise<unknown>,
+  isStopped: () => boolean = () => false,
+): Promise<AuthState> {
+  const start = readCurrent();
+  let previous = start;
+  return maintainAuthSessions(start, async nextSnapshot => {
+    if (isStopped()) {
+      return;
+    }
+    const current = readCurrent();
+    const merged = mergeAuthMaintenanceSnapshot(previous, current, nextSnapshot);
+    if (merged !== current) {
+      await commit(merged, current);
+    }
+    // 保存された値と同じ形(キーの順)で比べられるよう、保存時と同じく整える。
+    previous = sanitizeAuthState(nextSnapshot);
+  });
+}
+
+/**
  * Apply only fields changed by one auth operation to the latest in-memory state.
  * If the same field changed independently after the operation began, the newer
  * in-memory value wins instead of being reverted by a stale full-state snapshot.

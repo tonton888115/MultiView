@@ -27,8 +27,6 @@ import {
   defaultAuthState,
   deviceOAuthErrorDisposition,
   isOAuthRedirectForPending,
-  maintainAuthSessions,
-  mergeAuthMaintenanceSnapshot,
   mergeAuthUpdateSnapshot,
   nextDeviceOAuthPollInterval,
   oauthCompletionErrorDisposition,
@@ -39,6 +37,7 @@ import {
   requestTwitchDeviceCode,
   requestYouTubeDeviceCode,
   readStoredAuthWithRetry,
+  runAuthMaintenance,
   writeStoredAuthWithRetry,
   sanitizeAuthState,
   sanitizePendingDeviceOAuth,
@@ -434,17 +433,11 @@ export default function App() {
       }
       running = true;
       try {
-        const base = authRef.current;
-        await maintainAuthSessions(base, async nextSnapshot => {
-          if (stopped) {
-            return;
-          }
-          const current = authRef.current;
-          const merged = mergeAuthMaintenanceSnapshot(base, current, nextSnapshot);
-          if (merged !== current) {
-            await updateAuth(merged, current);
-          }
-        });
+        await runAuthMaintenance(
+          () => authRef.current,
+          (merged, current) => updateAuth(merged, current),
+          () => stopped,
+        );
       } catch {
         // Transient provider/network errors are retried on the next foreground/interval pass.
       } finally {
