@@ -324,7 +324,8 @@ class BrowserSourceController: UIViewController, WKNavigationDelegate, WKUIDeleg
     if host.contains("live.nicovideo.jp"), parts.count >= 2, parts[0] == "watch" {
       return (.niconico, parts.dropFirst().joined(separator: "/"))
     }
-    if host == "twitcasting.tv", let first = parts.first, first != "search" {
+    // indexcaslist.php などの .php のページはサイトのページで、ユーザーではない
+    if host == "twitcasting.tv", let first = parts.first, first != "search", !first.lowercased().hasSuffix(".php") {
       return (.twitcasting, first)
     }
     return nil
@@ -339,7 +340,7 @@ class BrowserSourceController: UIViewController, WKNavigationDelegate, WKUIDeleg
   private static let twitchNonStreamPaths: Set<String> = [
     "directory", "videos", "login", "signup", "p", "settings", "subscriptions",
     "wallet", "drops", "u", "downloads", "jobs", "privacy", "terms", "turbo",
-    "store"
+    "store", "search"
   ]
 }
 
