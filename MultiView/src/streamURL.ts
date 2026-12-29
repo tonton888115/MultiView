@@ -62,6 +62,15 @@ function isNiconicoLiveHost(host: string): boolean {
 // 'twitch.tv/xqc' が保存され、コメント接続や視聴者数が 'twitch.tv' を相手にしてしまう。
 const schemelessStreamHost = /^(?:(?:www|m|sp)\.)?(?:twitch\.tv|kick\.com|youtube\.com|youtu\.be|live\.nicovideo\.jp|twitcasting\.tv)\//i;
 
+// 'https://…' のようにスキームがある、または 'twitch.tv/…' のように配信サイトの URL を
+// スキームなしで貼ったもの。チャンネル名・番組ID・'channel/UC…' には当てはまらない。
+const knownStreamHostOnly = /^(?:(?:www|m|sp)\.)?(?:twitch\.tv|kick\.com|youtube\.com|youtu\.be|live\.nicovideo\.jp|twitcasting\.tv)$/i;
+
+export function looksLikeURL(raw: string): boolean {
+  const trimmed = raw.trim();
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) || schemelessStreamHost.test(trimmed) || knownStreamHostOnly.test(trimmed);
+}
+
 export function parseStreamURL(raw: string): {platform: PlatformId; channel: string} | null {
   try {
     const trimmed = raw.trim();

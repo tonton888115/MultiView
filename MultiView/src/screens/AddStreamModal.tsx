@@ -1,11 +1,12 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {appSafeAreaEdges} from '../layout';
 import type {AppSettings, PlatformId} from '../types';
 import {orderedPlatforms, platformInfo} from '../platforms';
 import {Pill} from '../components/Pill';
 import {sharedStyles} from '../components/sharedStyles';
+import {looksLikeURL, parseStreamURL} from '../streamURL';
 
 export function AddStreamModal({
   visible,
@@ -33,6 +34,12 @@ export function AddStreamModal({
   const submit = () => {
     const value = text.trim();
     if (!value) {
+      return;
+    }
+    // 配信ページとして読めない URL をそのまま渡すと、URL 全体がチャンネル名の(再生もコメントも
+    // できない)タブになる。追加せず、入力を残して知らせる。
+    if (looksLikeURL(value) && !parseStreamURL(value)) {
+      Alert.alert('配信のURLとして読めません', 'チャンネル名か、配信ページのURLを入れてください。');
       return;
     }
     onAdd(platform, value);
