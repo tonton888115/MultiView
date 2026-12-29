@@ -210,6 +210,37 @@ describe('youtubeChatEventsFromAction', () => {
     expect(events[1].tokens).toContainEqual({kind: 'image', url: 'https://example.test/spark.gif', alt: ':spark:'});
   });
 
+  it('shows membership gift purchases, whose sender and text live in the sponsorships header', () => {
+    // get_live_chat の addChatItemAction の形(送った人・文は header.liveChatSponsorshipsHeaderRenderer の中)。
+    const events = youtubeChatEventsFromAction({
+      addChatItemAction: {
+        item: {
+          liveChatSponsorshipsGiftPurchaseAnnouncementRenderer: {
+            id: 'gift-purchase-1',
+            timestampUsec: '1700000000000000',
+            authorExternalChannelId: 'UCgifter',
+            header: {
+              liveChatSponsorshipsHeaderRenderer: {
+                authorName: {simpleText: 'grace'},
+                primaryText: {runs: [{text: 'Gifted ', bold: true}, {text: '5', bold: true}, {text: ' memberships', bold: true}]},
+                image: {thumbnails: [{url: 'https://example.test/gift.png', width: 64}]},
+              },
+            },
+          },
+        },
+      },
+    });
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      id: 'gift-purchase-1',
+      author: 'grace',
+      text: 'Gifted 5 memberships',
+      superInfo: 'Gifted 5 memberships',
+      highlighted: true,
+    });
+  });
+
   it('keeps image-only YouTube custom emoji even when YouTube omits shortcuts', () => {
     const events = youtubeChatEventsFromAction({
       addChatItemAction: {
