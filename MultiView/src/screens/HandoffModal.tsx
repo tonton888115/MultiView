@@ -4,6 +4,7 @@ import {SafeAreaView} from 'react-native-safe-area-context';
 import {compactHandoffCode, decodeHandoff, handoffURL} from '../handoff';
 import {encodeHandoffQrPngBase64, isHandoffQrAvailable, scanHandoffQr} from '../NativeHandoffQr';
 import {makeStream} from '../playback';
+import {uniqueStreams} from '../savedStreams';
 import {appSafeAreaEdges} from '../layout';
 import type {AppSettings, HandoffImporter, StreamItem} from '../types';
 import {sharedStyles} from '../components/sharedStyles';
@@ -76,7 +77,7 @@ export function HandoffModal({
       Alert.alert('受け取れませんでした', 'コード/QRを認識できませんでした。JSON、iOS引き継ぎコード、multiview:// URL のいずれかを確認してください。');
       return false;
     }
-    const nextStreams = decoded.streams.map(stream => makeStream(stream.platform, stream.channel));
+    const nextStreams = uniqueStreams(decoded.streams.map(stream => makeStream(stream.platform, stream.channel)));
     if (!nextStreams.length) {
       Alert.alert('タブが空です', '受け取れる視聴タブがありませんでした。');
       return false;

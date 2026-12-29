@@ -65,6 +65,7 @@ import {orderedPlatforms, platformIds, platformInfo} from './src/platforms';
 import {defaultDanmakuSpeed} from './src/danmakuEngine';
 import {readSecureAuthItem, writeSecureAuthItem} from './src/secureAuthStorage';
 import {readPersistedItem, type PersistedRead} from './src/persistedRead';
+import {restoreSavedStreams, restoreSavedVolumes, uniqueStreams} from './src/savedStreams';
 import {useAutoHidingChrome} from './src/useAutoHidingChrome';
 import {TabButton} from './src/components/TabButton';
 import {VolumeOverlay} from './src/components/VolumeOverlay';
@@ -277,12 +278,10 @@ export default function App() {
     if (mode === 'append') {
       // iOS Handoff「追加する」: 既存タブを保ち、未追加のものだけ足す。
       // レイアウト等の設定は「置き換える」時のみ反映する(iOS準拠)。
-      setStreams(current => {
-        const existing = new Set(current.map(stream => stream.id));
-        return [...current, ...nextStreams.filter(stream => !existing.has(stream.id))];
-      });
+      setStreams(current => uniqueStreams([...current, ...nextStreams]));
     } else {
-      setStreams(nextStreams);
+      // 受け取った一覧に同じ配信が2回あっても1枠にする。
+      setStreams(uniqueStreams(nextStreams));
       setSettings(current => sanitizeSettings({...current, ...nextSettings}));
     }
     setActiveTab('viewing');
@@ -292,7 +291,7 @@ export default function App() {
   // 引き継ぎ画面(HandoffModal)と同じく、置き換える / 追加する / キャンセルを選んでもらう。
   const applyHandoffURL = useCallback((url: string) => {
     const decoded = decodeHandoff(url);
-    const nextStreams = decoded.streams.map(stream => makeStream(stream.platform, stream.channel));
+    const nextStreams = uniqueStreams(decoded.streams.map(stream => makeStream(stream.platform, stream.channel)));
     const layout = decoded.settings.layoutMode;
     if (!nextStreams.length) {
       Alert.alert('タブが空です', '受け取れる視聴タブがありませんでした。');
@@ -341,18 +340,16 @@ export default function App() {
           }
         };
         restore(savedStreams, parsed => {
-          if (Array.isArray(parsed)) {
-            setStreams(
-              parsed
-                .filter(stream => stream && typeof stream === 'object' && 'platform' in stream && 'channel' in stream)
-                .map(stream => makeStream((stream as StreamItem).platform as PlatformId, String((stream as StreamItem).channel))),
-            );
+          const restoredStreams = restoreSavedStreams(parsed);
+          if (restoredStreams) {
+            setStreams(restoredStreams);
           }
         });
         restore(savedSettings, parsed => setSettings(sanitizeSettings(parsed)));
         restore(savedVolumes, parsed => {
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            setVolumes(parsed as Record<string, number>);
+          const restoredVolumes = restoreSavedVolumes(parsed);
+          if (restoredVolumes) {
+            setVolumes(restoredVolumes);
           }
         });
         if (savedAuthRead.ok) {
