@@ -116,11 +116,14 @@ export const VolumeOverlay = React.memo(function VolumeOverlay({
       style={[styles.volumeOverlay, mode === 'focus' ? styles.focusVolumeOverlay : styles.cellVolumeOverlay]}
       onLayout={event => setHeight(event.nativeEvent.layout.height)}
       {...responder.panHandlers}>
-      <View style={styles.volumeTrack}>
+      {/* 中の線・つまみ・♪ は触れる対象にしない。React Native の locationY は触れた要素から測るため、
+          つまみ(15px)などの上で触れると、その子要素の上端からの値になって音量が跳ぶ
+          (つまみを掴むと 100% 近くになる)。外側のこの View を常に触れた要素にする。 */}
+      <View style={styles.volumeTrack} pointerEvents="none">
         <View style={[styles.volumeLevel, {height: `${Math.round(displayVolume * 100)}%`, backgroundColor: color}]} />
         <View style={[styles.volumeThumb, {bottom: `${Math.round(displayVolume * 100)}%`}]} />
       </View>
-      <Text style={styles.volumeIcon}>♪</Text>
+      <Text style={styles.volumeIcon} pointerEvents="none">♪</Text>
     </View>
   );
 });
